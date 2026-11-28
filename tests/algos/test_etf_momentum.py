@@ -218,3 +218,27 @@ def test_missed_first_session_catches_up_at_latest_close(tmp_path, feed):
     r.portfolio.last_rebalance = "2026-09-01"
     r.on_tick(_ist(2026, 10, 8, 9, 5))
     assert r.portfolio.last_rebalance == "2026-10-07"
+
+
+def test_report_holdings_stop_levels_and_orders(tmp_path, capsys):
+    from datetime import date as _d
+    from trading.algos.ETF_Momentum import report
+    p = Portfolio.new(1_000_000)
+    p.buy("GOLDBEES", "Gold_Silver", 1000, 100.0, _d(2026, 9, 1), 12.3)
+    p.buy("ITBEES", "Sector", 2000, 50.0, _d(2026, 9, 1), 10.0)
+    h = p.holdings["GOLDBEES"]; h.peak = 140.0; h.last_price = 130.0
+    p.holdings["ITBEES"].last_price = 45.0
+    p.sell("ITBEES", 45.0, _d(2026, 10, 1), "Rotation")
+    p.buy("NIFTYBEES", "Broad_Equity", 300, 290.0, _d(2026, 10, 1), 8.0)
+    p.last_rebalance = "2026-10-01"
+    f = tmp_path / "ledger.json"; p.save(f)
+    led = report.load(f)
+    rows = {r["symbol"]: r for r in report.holdings_rows(led)}
+    assert rows["GOLDBEES"]["stop_level"] == 85.0 and rows["GOLDBEES"]["trail_level"] == 112.0
+    assert rows["GOLDBEES"]["exit_level"] == 112.0 and rows["GOLDBEES"]["exit_type"] == "Trail"
+    s = report.summary(led)
+    assert s["realised"] == -10000 and s["closed_trades"] == 1 and s["positions"] == 2
+    orders = report.last_rebalance_orders(led)
+    assert any(o.startswith("SELL ITBEES") for o in orders) and any(o.startswith("BUY  NIFTYBEES") for o in orders)
+    assert report.main(["--file", str(f), "--csv", str(tmp_path / "out")]) == 0
+    assert (tmp_path / "out" / "holdings.csv").exists() and "GOLDBEES" in capsys.readouterr().out

@@ -61,6 +61,14 @@ backtest.
 `STRATEGY_NAME` / `SERVER_NAME` / `API_BASE_URL` / `CONTROL_API_KEY` are
 injected by `START_ALGO` as for every algo.
 
+## See the portfolio
+
+```bash
+python3 -m trading.algos.ETF_Momentum.report            # summary, holdings with stop/trail levels, last rebalance orders, last 10 trades
+python3 -m trading.algos.ETF_Momentum.report --all      # every closed trade
+python3 -m trading.algos.ETF_Momentum.report --csv out  # holdings.csv + closed_trades.csv (paste into the ETF tracker sheet)
+```
+
 To reset the paper run, stop the algo and delete
 `trading/data/ETF_Momentum.portfolio.json`.
 
