@@ -3,6 +3,7 @@ import { usePnlToday, usePnlHistory } from "@/api/hooks";
 import { PageHeader } from "@/components/PageHeader";
 import { AlgoPicker, type AlgoRef } from "@/components/AlgoPicker";
 import { QueryBoundary } from "@/components/States";
+import { PnlCalendar } from "@/components/pnl/PnlCalendar";
 import { formatINR, pnlSign } from "@/lib/format";
 
 function istToday(): string {
@@ -72,28 +73,13 @@ export function PnlPage() {
         {!ref ? (
           <div className="state">Pick a strategy.</div>
         ) : (
-          <QueryBoundary query={history} empty={(d) => d.length === 0}>
+          <QueryBoundary query={history}>
             {(list) => (
-              <div className="table-wrap">
-                <table className="data">
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th className="num">P&L</th>
-                      <th className="num">Trades</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {list.map((r) => (
-                      <tr key={r.date}>
-                        <td>{r.date}</td>
-                        <td className={`num ${pnlSign(r.pnl)}`}>{formatINR(r.pnl)}</td>
-                        <td className="num">{r.trade_count}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <PnlCalendar
+                entries={list}
+                today={istToday()}
+                name={`${ref.algoId}_${ref.serverId}`}
+              />
             )}
           </QueryBoundary>
         )}
