@@ -39,16 +39,47 @@ function download(name: string, text: string) {
   URL.revokeObjectURL(url);
 }
 
+/** Which day the hover card is on, and where (viewport coordinates). */
+interface Tip {
+  day: string;
+  x: number;
+  y: number;
+}
+
+/** Half the widest card, so it never hangs off the side of the screen. */
+const TIP_HALF_WIDTH = 90;
+
+function DayTip({ tip, entry }: { tip: Tip; entry: DailyPnlEntry | undefined }) {
+  const x = Math.max(TIP_HALF_WIDTH, Math.min(tip.x, window.innerWidth - TIP_HALF_WIDTH));
+  return (
+    <div className="pnl-tip" role="tooltip" style={{ left: x, top: tip.y }}>
+      <div className="pnl-tip-date">{formatDay(tip.day)}</div>
+      {entry ? (
+        <>
+          <div className={`pnl-tip-value ${pnlSign(entry.pnl)}`}>{formatINR(entry.pnl)}</div>
+          <div className="pnl-tip-sub">
+            {entry.trade_count} {entry.trade_count === 1 ? "trade" : "trades"}
+          </div>
+        </>
+      ) : (
+        <div className="pnl-tip-sub">No P&L recorded</div>
+      )}
+    </div>
+  );
+}
+
 function Month({
   month,
   range,
   byDate,
   maxAbs,
+  onTip,
 }: {
   month: string;
   range: DateRange;
   byDate: Map<string, DailyPnlEntry>;
   maxAbs: number;
+  onTip: (tip: Tip | null) => void;
 }) {
   const days = [...byDate.values()].filter((r) => monthStart(r.date) === month);
   const total = sumPnl(days);
@@ -62,10 +93,29 @@ function Month({
             if (!day) return <span key={i} />;
             if (day < range.start || day > range.end) return <span key={day} className="pnl-dot none" />;
             const entry = byDate.get(day);
-            const tip = entry
-              ? `${formatDay(day)}: ${formatINR(entry.pnl)} · ${entry.trade_count} trades`
-              : `${formatDay(day)}: no data`;
-            return <span key={day} className={`pnl-dot ${dotClass(entry, maxAbs)}`} title={tip} data-date={day} />;
+            const label = entry
+              ? `${formatDay(day)}: ${formatINR(entry.pnl)}, ${entry.trade_count} trades`
+              : `${formatDay(day)}: no P&L recorded`;
+            const show = (e: { currentTarget: HTMLElement }) => {
+              const box = e.currentTarget.getBoundingClientRect();
+              onTip({ day, x: box.left + box.width / 2, y: box.top });
+            };
+            return (
+              <span
+                key={day}
+                className={`pnl-dot day ${dotClass(entry, maxAbs)}`}
+                data-date={day}
+                role="img"
+                aria-label={label}
+                // Only days with figures join the keyboard tab order.
+                tabIndex={entry ? 0 : -1}
+                onMouseEnter={show}
+                onMouseLeave={() => onTip(null)}
+                onFocus={show}
+                onBlur={() => onTip(null)}
+                onClick={show}
+              />
+            );
           })}
       </div>
       <div className={`pnl-month-total ${pnlSign(total)}`}>{days.length ? formatINR(total) : "—"}</div>
@@ -122,6 +172,15 @@ export function PnlCalendar({
   const fillerAfter = months.length
     ? Array.from({ length: spare - before }, (_, i) => monthStart(months[months.length - 1], i + 1))
     : [];
+
+  const [tip, setTip] = useState<Tip | null>(null);
+  // The card is pinned to the screen, so drop it once anything scrolls.
+  useEffect(() => {
+    if (!tip) return;
+    const hide = () => setTip(null);
+    window.addEventListener("scroll", hide, true);
+    return () => window.removeEventListener("scroll", hide, true);
+  }, [tip]);
 
   // When the months overflow, keep the latest one in view.
   const scroller = useRef<HTMLDivElement>(null);
@@ -244,13 +303,17 @@ export function PnlCalendar({
             <FillerMonth key={m} month={m} />
           ))}
           {months.map((m) => (
-            <Month key={m} month={m} range={range} byDate={byDate} maxAbs={maxAbs} />
+            <Month key={m} month={m} range={range} byDate={byDate} maxAbs={maxAbs} onTip={setTip} />
           ))}
           {fillerAfter.map((m) => (
             <FillerMonth key={m} month={m} />
           ))}
         </div>
       </div>
+
+      {tip && !loading && tip.day >= range.start && tip.day <= range.end && (
+        <DayTip tip={tip} entry={byDate.get(tip.day)} />
+      )}
 
       <div className="pnl-legend">
         <span className="pnl-dot loss l3" /> Loss
