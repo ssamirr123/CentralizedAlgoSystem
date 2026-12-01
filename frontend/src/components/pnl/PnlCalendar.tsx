@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DailyPnlEntry } from "@/api/types";
 import { formatINR, pnlSign } from "@/lib/format";
 import {
@@ -10,6 +10,7 @@ import {
   monthStart,
   monthsInRange,
   presetRange,
+  rangeError,
   sumPnl,
   toCsv,
   weekdayGrid,
@@ -84,16 +85,31 @@ function FillerMonth({ month }: { month: string }) {
   );
 }
 
-export function PnlCalendar({ entries, today, name }: { entries: DailyPnlEntry[]; today: string; name: string }) {
+export function PnlCalendar({
+  entries,
+  today,
+  name,
+  loading = false,
+}: {
+  entries: DailyPnlEntry[];
+  today: string;
+  name: string;
+  /** True while `entries` still belong to the previously selected strategy. */
+  loading?: boolean;
+}) {
   const [preset, setPreset] = useState<RangePreset>("3m");
   const [offset, setOffset] = useState(0);
+  // `draft` is what the date inputs hold; `custom` is the last valid range.
   const [custom, setCustom] = useState<DateRange>(() => presetRange("3m", today));
+  const [draft, setDraft] = useState(custom);
+  const draftError = rangeError(draft);
+  const editCustom = (next: DateRange) => {
+    setDraft(next);
+    if (!rangeError(next)) setCustom(next);
+  };
 
   const range = preset === "custom" ? custom : presetRange(preset, today, offset);
-  const shown = useMemo(
-    () => entriesInRange(entries, { start: range.start, end: range.end }),
-    [entries, range.start, range.end],
-  );
+  const shown = loading ? [] : entriesInRange(entries, range);
   const byDate = new Map(shown.map((r) => [r.date, r]));
   const total = sumPnl(shown);
   const maxAbs = Math.max(0, ...shown.map((r) => Math.abs(r.pnl)));
@@ -107,14 +123,26 @@ export function PnlCalendar({ entries, today, name }: { entries: DailyPnlEntry[]
     ? Array.from({ length: spare - before }, (_, i) => monthStart(months[months.length - 1], i + 1))
     : [];
 
+  // When the months overflow, keep the latest one in view.
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = scroller.current;
+    const real = box?.querySelectorAll<HTMLElement>(".pnl-month:not(.filler)");
+    const last = real?.[real.length - 1];
+    if (box && last) box.scrollLeft = Math.max(0, last.offsetLeft + last.offsetWidth - box.clientWidth);
+  }, [range.start, range.end]);
+
   const choose = (key: RangePreset) => {
-    if (key === "custom" && preset !== "custom") setCustom(range);
+    if (key === "custom" && preset !== "custom") {
+      setCustom(range);
+      setDraft(range);
+    }
     setPreset(key);
     setOffset(0);
   };
 
   return (
-    <div className="pnl-cal">
+    <div className="pnl-cal" aria-busy={loading}>
       <div className="pnl-cal-bar">
         <span className="pnl-cal-label">Date Range:</span>
         {PRESETS.map((p) => (
@@ -143,9 +171,10 @@ export function PnlCalendar({ entries, today, name }: { entries: DailyPnlEntry[]
             <input
               id="pnlFrom"
               type="date"
-              value={custom.start}
-              max={custom.end}
-              onChange={(e) => e.target.value && setCustom({ ...custom, start: e.target.value })}
+              value={draft.start}
+              min="2000-01-01"
+              max={draft.end}
+              onChange={(e) => editCustom({ ...draft, start: e.target.value })}
             />
           </div>
           <div className="field">
@@ -153,21 +182,27 @@ export function PnlCalendar({ entries, today, name }: { entries: DailyPnlEntry[]
             <input
               id="pnlTo"
               type="date"
-              value={custom.end}
-              min={custom.start}
+              value={draft.end}
+              min={draft.start}
               max={today}
-              onChange={(e) => e.target.value && setCustom({ ...custom, end: e.target.value })}
+              onChange={(e) => editCustom({ ...draft, end: e.target.value })}
             />
           </div>
+          {draftError && (
+            <span role="alert" className="neg">
+              {draftError}
+            </span>
+          )}
         </div>
       )}
 
       <div className="pnl-summary">
         <div>
           <div className="pnl-summary-label">Realized P/L</div>
-          <div className={`pnl-summary-value ${pnlSign(total)}`} data-testid="pnl-realized">
-            {formatINR(total)}
+          <div className={`pnl-summary-value ${loading ? "" : pnlSign(total)}`} data-testid="pnl-realized">
+            {loading ? "Loading…" : formatINR(total)}
           </div>
+          <div className="pnl-summary-sub">Before charges, includes open positions</div>
         </div>
         <div>
           <div className="pnl-summary-label">Total Charges</div>
@@ -203,7 +238,7 @@ export function PnlCalendar({ entries, today, name }: { entries: DailyPnlEntry[]
         </button>
       </div>
 
-      <div className="pnl-months-scroll">
+      <div className="pnl-months-scroll" ref={scroller}>
         <div className="pnl-months">
           {fillerBefore.map((m) => (
             <FillerMonth key={m} month={m} />

@@ -1,7 +1,7 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { PnlCalendar } from "./PnlCalendar";
-import { presetRange, weekdayGrid } from "@/lib/pnlCalendar";
+import { presetRange, rangeError, weekdayGrid } from "@/lib/pnlCalendar";
 import { formatINR } from "@/lib/format";
 
 const entries = [
@@ -37,6 +37,32 @@ describe("PnlCalendar", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Previous period" }));
     expect(screen.getByTestId("pnl-realized").textContent).toBe(formatINR(5000));
+  });
+
+  it("ignores a half-typed or reversed custom date", () => {
+    const { container } = render(<PnlCalendar entries={entries} today="2026-11-30" name="a_s" />);
+    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    for (const bad of ["0202-09-01", "2027-01-01", ""]) {
+      fireEvent.change(screen.getByLabelText("From"), { target: { value: bad } });
+      expect(screen.getByRole("alert")).toBeTruthy();
+      expect(container.querySelectorAll(".pnl-month")).toHaveLength(9);
+      expect(screen.getByTestId("pnl-range").textContent).toBe("01 Sep 2026 - 30 Nov 2026");
+    }
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-11-01" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByTestId("pnl-realized").textContent).toBe(formatINR(-600));
+  });
+
+  it("limits a custom range to five years", () => {
+    expect(rangeError({ start: "2021-12-01", end: "2026-11-30" })).toBeNull();
+    expect(rangeError({ start: "2021-11-30", end: "2026-11-30" })).toMatch(/5 years/);
+  });
+
+  it("hides the previous strategy's figures while the next one loads", () => {
+    const { container } = render(<PnlCalendar entries={entries} today="2026-11-30" name="b_s" loading />);
+    expect(screen.getByTestId("pnl-realized").textContent).toBe("Loading…");
+    expect(container.querySelectorAll("[data-date].gain, [data-date].loss")).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Download P/L statement" })).toHaveProperty("disabled", true);
   });
 
   it("renders with no history", () => {

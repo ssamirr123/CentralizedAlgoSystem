@@ -62,6 +62,18 @@ export function weekdayGrid(month: string): (string | null)[][] {
 
 export const isWeekend = (s: string) => [0, 6].includes(toDate(s).getUTCDay());
 
+const MAX_CUSTOM_MONTHS = 60;
+
+/** Why a hand-entered range can't be shown, or null if it can. A date input
+ * reports years such as 0002 while one is still being typed, which would
+ * otherwise draw thousands of months and crash the tab. */
+export function rangeError({ start, end }: DateRange): string | null {
+  if (!start || !end || start < "2000-01-01" || end < "2000-01-01") return "Enter both dates, from the year 2000 onwards.";
+  if (start > end) return "The From date must not be after the To date.";
+  if (end >= monthStart(start, MAX_CUSTOM_MONTHS)) return "Choose a range of 5 years or less.";
+  return null;
+}
+
 export const entriesInRange = (list: DailyPnlEntry[], { start, end }: DateRange) =>
   list.filter((r) => r.date >= start && r.date <= end);
 

@@ -363,7 +363,7 @@ button.pnl-download { margin-left: auto; border-color: var(--accent); color: var
 .pnl-summary-value { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .pnl-summary-sub { font-size: 11.5px; color: var(--text-faint); }
 .pnl-pager { display: flex; justify-content: center; align-items: center; gap: 14px; width: fit-content; margin: 16px auto; padding: 5px 12px; border-radius: 999px; background: var(--bg-elev-2); font-variant-numeric: tabular-nums; }
-.pnl-months-scroll { overflow-x: auto; }
+.pnl-months-scroll { position: relative; overflow-x: auto; }
 .pnl-months { display: flex; width: max-content; margin: 0 auto; }
 .pnl-month { display: flex; flex-direction: column; padding: 0 14px; border-left: 1px dashed var(--border); }
 .pnl-month:first-child { border-left: 0; }

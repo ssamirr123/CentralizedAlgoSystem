@@ -78,6 +78,7 @@ export function PnlPage() {
               <PnlCalendar
                 entries={list}
                 today={istToday()}
+                loading={history.isPlaceholderData}
                 name={`${ref.algoId}_${ref.serverId}`}
               />
             )}
