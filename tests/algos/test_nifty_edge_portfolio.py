@@ -517,3 +517,56 @@ def test_feed_tracks_future_bars_separately(nep):
     bars, _ = feed.future_bars(t.date())
     assert bars[0] == (25100.0, 25120.0, 25100.0, 25120.0)
     assert feed.index_bars(t.date()) == ({}, set())     # index bars untouched
+
+
+def test_upsurge_live_paper_path_buy_entry_sell_exit_and_journal(nep, monkeypatch, tmp_path, capsys):
+    """End-to-end through LiveContext in DRY_RUN: BUY fill at LTP+slippage, resting SELL stop, SELL exit, journal P&L sign."""
+    config = importlib.import_module("config")
+    lc = importlib.import_module("live_context")
+    instruments = importlib.import_module("instruments")
+    store = importlib.import_module("state.store")
+    journal = importlib.import_module("state.journal")
+    S = importlib.import_module("strategies.upsurge").UpsurgeCE
+    monkeypatch.setattr(config, "RUNTIME_DIR", tmp_path)
+    monkeypatch.setattr(config, "STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr(config, "JOURNAL_FILE", tmp_path / "journal.csv")
+    monkeypatch.setattr(config, "MARGIN_CHECK", False)
+    monkeypatch.setattr(lc, "_market_open_now", lambda: True)
+    guard = importlib.import_module("risk.guard")
+    from datetime import datetime as _dt
+
+    class _Clock(_dt):                                       # the real risk gate checks market hours on the clock
+        @classmethod
+        def now(cls, tz=None): return _dt(2026, 6, 2, 10, 0, 0)
+    monkeypatch.setattr(guard, "datetime", _Clock)
+    monkeypatch.setattr(instruments, "lookup", lambda e, k, o: (f"NIFTY{k}{o}", f"T{k}{o}"))
+    config.sws = None
+    config.objconn = None
+    d = date.today()
+    config.ltp.update({"T25000CE": 240.0, "T25100CE": 180.0, "T24900CE": 300.0, config.INDEX_TOKEN: 25000.0})
+    ctx = lc.LiveContext(store._fresh())
+    ctx.today = d
+    monkeypatch.setattr(ctx, "expiries", lambda: [d])
+    monkeypatch.setattr(ctx, "chain", lambda e, opt, ks: {k: config.ltp[f"T{k}{opt}"] for k in ks if f"T{k}{opt}" in config.ltp})
+    monkeypatch.setattr(ctx, "fut_bars", lambda n: [(j, 1.0, 1.0, 1.0, 25005.0) for j in range((ctx.minute + 1) // n)])
+    s = S(config.UPSURGE_CE, lots=3, tag="NEP_UPCE", lot_size=65)
+    s._setup = (d.isoformat(), (_StubRunner(dict(st_up=True, rsi=80.0, bbu=24000.0, bbl=0.0, wr=-5.0, adx=20.0)), 24000.0, 23000.0))
+    ctx.minute = 2
+    s.on_minute(ctx)
+    out = capsys.readouterr().out
+    legs = store.legs(ctx.st)
+    assert len(legs) == 1 and legs[0].side == "BUY" and legs[0].qty == 195
+    assert legs[0].entry_price == 240.5 and legs[0].sl == round(240.5 * 0.85, 2)        # paper fill = LTP + 0.5
+    assert "[DRY RUN] BUY NIFTY25000CE qty=195 filled @240.5" in out
+    assert f"STOPLOSS SELL NIFTY25000CE qty=195 trigger={round(240.5 * 0.70, 2)}" in out   # resting stop below the market
+    ctx.minute = 3
+    config.ltp["T25000CE"] = 200.0                                                         # below the 15% stop (204.43)
+    s.on_minute(ctx)
+    out = capsys.readouterr().out
+    assert "[DRY RUN] SELL NIFTY25000CE qty=195 filled @199.5" in out and "[EXIT] [upsurge_ce] SL SELL" in out
+    assert store.legs(ctx.st) == []
+    import csv
+    with open(config.JOURNAL_FILE) as fh:
+        r = list(csv.DictReader(fh))[-1]
+    assert float(r["gross_rs"]) == round((199.5 - 240.5) * 195, 2)                       # a long loses when price falls
+    assert float(r["net_rs"]) < float(r["gross_rs"])
