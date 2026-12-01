@@ -65,6 +65,27 @@ describe("PnlCalendar", () => {
     expect(screen.getByRole("button", { name: "Download P/L statement" })).toHaveProperty("disabled", true);
   });
 
+  it("shows that day's P&L on hover and hides it on leaving", () => {
+    const { container } = render(<PnlCalendar entries={entries} today="2026-11-30" name="a_s" />);
+    const dot = (day: string) => container.querySelector(`[data-date="${day}"]`) as HTMLElement;
+
+    fireEvent.mouseEnter(dot("2026-11-30"));
+    const card = screen.getByRole("tooltip");
+    expect(card.textContent).toContain("30 Nov 2026");
+    expect(card.textContent).toContain(formatINR(-900));
+    expect(card.textContent).toContain("4 trades");
+    fireEvent.mouseLeave(dot("2026-11-30"));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    fireEvent.focus(dot("2026-09-01"));
+    expect(screen.getByRole("tooltip").textContent).toContain("1 trade");
+    fireEvent.scroll(window);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    fireEvent.click(dot("2026-11-03"));
+    expect(screen.getByRole("tooltip").textContent).toContain("No P&L recorded");
+  });
+
   it("renders with no history", () => {
     render(<PnlCalendar entries={[]} today="2026-11-30" name="a_s" />);
     expect(screen.getByTestId("pnl-realized").textContent).toBe(formatINR(0));

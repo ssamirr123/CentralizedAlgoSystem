@@ -381,3 +381,8 @@ button.pnl-download { margin-left: auto; border-color: var(--accent); color: var
 .pnl-dot.l2 { opacity: 0.7; }
 .pnl-month-total { margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--border); font-size: 13px; font-variant-numeric: tabular-nums; }
 .pnl-legend { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: flex-end; margin: 14px 0; font-size: 12px; color: var(--text-dim); }
+.pnl-dot.day { cursor: pointer; }
+.pnl-dot.day:hover, .pnl-dot.day:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.pnl-tip { position: fixed; z-index: 50; transform: translate(-50%, calc(-100% - 10px)); pointer-events: none; min-width: 130px; padding: 8px 12px; text-align: center; white-space: nowrap; background: var(--bg-elev-2); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); }
+.pnl-tip-date, .pnl-tip-sub { font-size: 12px; color: var(--text-dim); }
+.pnl-tip-value { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
