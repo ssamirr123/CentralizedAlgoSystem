@@ -201,14 +201,17 @@ def _await(oid, qty, symbol, token, side, tag, allow_modify):
     return q, avg
 
 
-def place_stoploss(symbol, token, qty, trigger, tag):
-    """Resting STOPLOSS_LIMIT BUY (protects a short if this process dies). Returns order id."""
+def place_stoploss(symbol, token, qty, trigger, tag, side="BUY"):
+    """Resting STOPLOSS_LIMIT order that protects a leg if this process dies. Returns order id.
+    side="BUY" protects a short (trigger above the market, limit = trigger + buffer);
+    side="SELL" protects a long (trigger below the market, limit = trigger - buffer)."""
+    side = side.upper()
     trigger = _tick(trigger)
-    price = _tick(trigger + config.SL_LIMIT_BUFFER)
+    price = _tick(trigger + config.SL_LIMIT_BUFFER) if side == "BUY" else _tick(max(0.05, trigger - config.SL_LIMIT_BUFFER))
     if config.DRY_RUN:
-        print(f"[DRY RUN] STOPLOSS BUY {symbol} qty={qty} trigger={trigger}")
+        print(f"[DRY RUN] STOPLOSS {side} {symbol} qty={qty} trigger={trigger}")
         return f"DRYRUN-SL-{int(time.time() * 1000)}"
-    return _place(_params(symbol, token, qty, "BUY", "STOPLOSS_LIMIT", price, tag, variety="STOPLOSS", trigger=trigger), f"sl({symbol})")
+    return _place(_params(symbol, token, qty, side, "STOPLOSS_LIMIT", price, tag, variety="STOPLOSS", trigger=trigger), f"sl({symbol})")
 
 
 def sl_status(oid):

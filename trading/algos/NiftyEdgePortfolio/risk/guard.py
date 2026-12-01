@@ -101,9 +101,11 @@ def intrabar(ctx):
                 ctx.record_broker_sl_fill(leg, avg)
                 continue
         ltp = config.ltp.get(leg.token)
-        if leg.disaster_sl and ltp is not None and ltp >= leg.disaster_sl:
-            print(f"[WARNING] [RISK] {leg.strategy} {leg.symbol} LTP {ltp} >= disaster stop {leg.disaster_sl}")
-            ctx.close_leg(leg, "DISASTER_SL")
+        if leg.disaster_sl and ltp is not None:
+            hit = ltp <= leg.disaster_sl if leg.side == "BUY" else ltp >= leg.disaster_sl
+            if hit:
+                print(f"[WARNING] [RISK] {leg.strategy} {leg.symbol} LTP {ltp} {'<=' if leg.side == 'BUY' else '>='} disaster stop {leg.disaster_sl}")
+                ctx.close_leg(leg, "DISASTER_SL")
 
 
 def reconcile(ctx):

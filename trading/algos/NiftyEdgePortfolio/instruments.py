@@ -13,6 +13,7 @@ import config
 _INDEX = {}          # (expiry_iso, strike, opt) -> (symbol, token)
 _BY_TOKEN = {}       # token -> (expiry_iso, strike, opt, symbol)
 _EXPIRIES: list[date] = []
+_FUTURES: list[tuple[date, str, str]] = []   # (expiry, symbol, token) of NIFTY index futures, ascending
 
 
 def load() -> int:
@@ -22,7 +23,14 @@ def load() -> int:
     _INDEX.clear()
     _BY_TOKEN.clear()
     exps = set()
+    futs = []
     for r in rows:
+        if r.get("exch_seg") == config.OPT_EXCH and r.get("name") == config.INDEX_NAME and r.get("instrumenttype") == "FUTIDX":
+            try:
+                futs.append((datetime.strptime(r["expiry"], "%d%b%Y").date(), str(r["symbol"]), str(r["token"])))
+            except (KeyError, ValueError):
+                pass
+            continue
         if r.get("exch_seg") != config.OPT_EXCH or r.get("name") != config.INDEX_NAME or r.get("instrumenttype") != "OPTIDX":
             continue
         sym = str(r["symbol"])
@@ -39,6 +47,7 @@ def load() -> int:
         _BY_TOKEN[str(r["token"])] = (exp.isoformat(), strike, opt, sym)
         exps.add(exp)
     _EXPIRIES[:] = sorted(exps)
+    _FUTURES[:] = sorted(futs)
     print(f"[INSTR] {len(_INDEX)} NIFTY options, expiries {[e.isoformat() for e in _EXPIRIES[:4]]} ...")
     return len(_INDEX)
 
@@ -47,6 +56,15 @@ def lookup(expiry: date | str, strike: int, opt: str):
     """(symbol, token) or None."""
     e = expiry.isoformat() if isinstance(expiry, date) else expiry
     return _INDEX.get((e, int(strike), opt))
+
+
+def near_future(today: date):
+    """(expiry, symbol, token) of the NIFTY future with the nearest expiry on or after today
+    (the expiring month is still used on its expiry day - same roll as the backtest's near-month series)."""
+    for f in _FUTURES:
+        if f[0] >= today:
+            return f
+    return None
 
 
 def by_token(token: str):

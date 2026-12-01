@@ -18,6 +18,11 @@ from state import journal, store
 from strategies.base import Strategy
 
 
+def _exit_side(leg) -> str:
+    """Order side that closes the leg (shorts are bought back, longs are sold)."""
+    return "SELL" if leg.side == "BUY" else "BUY"
+
+
 def _market_open_now() -> bool:
     now = datetime.now()
     return (9, 15) <= (now.hour, now.minute) and (now.hour, now.minute, now.second) <= (15, 29, 50)
@@ -34,6 +39,10 @@ class LiveContext(Context):
         self._api_m1 = {}           # minute -> (o, h, l, c) from getCandleData backfill (today)
         self._api_day = None
         self._last_backfill = 0.0
+        self._fut_api_m1 = {}       # same as _api_m1, for the NIFTY near-month future
+        self._fut_api_day = None
+        self._fut_last_backfill = 0.0
+        self._fut_bars_cache = {}
 
     # ---- market data -------------------------------------------------
     def spot(self):
@@ -73,10 +82,10 @@ class LiveContext(Context):
     def previous_session(self):
         return instruments.previous_trading_days(self.today, 1)[-1]
 
-    def _candles(self, frm: datetime, to: datetime, minutes: int):
-        interval = {1: "ONE_MINUTE", 5: "FIVE_MINUTE", 10: "TEN_MINUTE", 15: "FIFTEEN_MINUTE"}[minutes]
+    def _candles(self, frm: datetime, to: datetime, minutes: int, exchange: str | None = None, token: str | None = None):
+        interval = {1: "ONE_MINUTE", 3: "THREE_MINUTE", 5: "FIVE_MINUTE", 10: "TEN_MINUTE", 15: "FIFTEEN_MINUTE"}[minutes]
         r = orders._retry(lambda _: config.objconn.getCandleData({
-            "exchange": config.INDEX_EXCH, "symboltoken": config.INDEX_TOKEN, "interval": interval,
+            "exchange": exchange or config.INDEX_EXCH, "symboltoken": token or config.INDEX_TOKEN, "interval": interval,
             "fromdate": frm.strftime("%Y-%m-%d %H:%M"), "todate": to.strftime("%Y-%m-%d %H:%M")}), "getCandleData", retries=3)
         out = []
         for row in (r or {}).get("data") or []:
@@ -126,6 +135,7 @@ class LiveContext(Context):
 
     def persist_bars(self):
         """Save today's complete 1-min bars (called once a minute by the engine)."""
+        self._persist_fut_bars()
         try:
             tick, partial = feed.index_bars(self.today)
             keep = dict(self._api_m1) if self._api_day == self.today else {}
@@ -141,6 +151,120 @@ class LiveContext(Context):
             os.replace(f + ".tmp", f)
         except Exception as e:
             print(f"[WARNING] could not save bars: {e}")
+
+    # ---- NIFTY near-month future (upsurge_ce runs on the futures chart) ---------------
+    def track_future(self):
+        """Subscribe the near-month NIFTY future (nearest expiry on/after today) and build its bars."""
+        f = instruments.near_future(self.today)
+        if f is None:
+            print("[WARNING] [FUT] no NIFTY future in the scrip master - futures-chart strategies will not trade")
+            return None
+        if feed.future_token() != f[2]:
+            feed.set_future(f[2])
+            print(f"[FUT] tracking {f[1]} (token {f[2]}, expiry {f[0]})")
+        return f
+
+    @staticmethod
+    def _fut_file(d):
+        return os.path.join(str(config.BARS_FUT_DIR), f"{d.isoformat()}.json")
+
+    def _load_fut_day(self, d):
+        try:
+            with open(self._fut_file(d)) as fh:
+                return {int(k): tuple(v) for k, v in json.load(fh).items()}
+        except FileNotFoundError:
+            return {}
+        except Exception as e:
+            print(f"[WARNING] futures bar file {d} unreadable: {e}")
+            return {}
+
+    def _fut_m1(self):
+        """Completed 1-min bars of the tracked future today (tick-built; getCandleData fills gaps every 20 s)."""
+        tok = feed.future_token()
+        if tok is None:
+            return {}
+        if self._fut_api_day != self.today:
+            self._fut_api_day, self._fut_api_m1 = self.today, self._load_fut_day(self.today)
+        tick, partial = feed.future_bars(self.today)
+        need = [j for j in range(0, self.minute + 1) if j not in self._fut_api_m1 and (j not in tick or j in partial)]
+        if need and time.time() - self._fut_last_backfill >= self.BACKFILL_EVERY:
+            self._fut_last_backfill = time.time()
+            d0 = datetime.combine(self.today, datetime.min.time())
+            frm = d0.replace(hour=9, minute=15) + timedelta(minutes=min(need))
+            for ts, o, h, l, c in self._candles(frm, d0.replace(hour=15, minute=30), 1, exchange=config.OPT_EXCH, token=tok):
+                j = minute_index(ts)
+                if 0 <= j <= self.minute:
+                    self._fut_api_m1[j] = (o, h, l, c)
+        out = {}
+        for j in range(0, self.minute + 1):
+            b = self._fut_api_m1.get(j) or tick.get(j)
+            if b is not None:
+                out[j] = b
+        return out
+
+    def _persist_fut_bars(self):
+        try:
+            if feed.future_token() is None:
+                return
+            tick, partial = feed.future_bars(self.today)
+            keep = dict(self._fut_api_m1) if self._fut_api_day == self.today else {}
+            for j, b in tick.items():
+                if j <= self.minute and j not in partial and j not in keep:
+                    keep[j] = b
+            if not keep:
+                return
+            os.makedirs(str(config.BARS_FUT_DIR), exist_ok=True)
+            f = self._fut_file(self.today)
+            with open(f + ".tmp", "w") as fh:
+                json.dump({str(k): list(v) for k, v in sorted(keep.items())}, fh)
+            os.replace(f + ".tmp", f)
+        except Exception as e:
+            print(f"[WARNING] could not save futures bars: {e}")
+
+    def fut_bars(self, minutes):
+        key = (minutes, self.minute)
+        if key in self._fut_bars_cache:
+            return self._fut_bars_cache[key]
+        m1 = self._fut_m1()
+        bars, complete = [], True
+        for j in range(0, 375 // minutes + 1):
+            s0, e0 = j * minutes, min(j * minutes + minutes - 1, 374)
+            if s0 > 374 or e0 > self.minute:
+                break
+            seg = [m1[k] for k in range(s0, e0 + 1) if k in m1]
+            if len(seg) < e0 - s0 + 1:
+                complete = False
+                break
+            bars.append((j, seg[0][0], max(b[1] for b in seg), min(b[2] for b in seg), seg[-1][3]))
+        if complete:
+            self._fut_bars_cache = {k: v for k, v in self._fut_bars_cache.items() if k[1] == self.minute}
+            self._fut_bars_cache[key] = bars
+        return bars
+
+    def fut_history_bars(self, minutes, days):
+        """Previous sessions' futures bars: saved files first; getCandleData (current contract) for days not saved."""
+        days = days or 10
+        tok = feed.future_token()
+        prev = instruments.previous_trading_days(self.today, days)
+        out = []
+        for d in prev:
+            saved = self._load_fut_day(d)
+            if len(saved) >= 370:
+                for j in range(0, 375 // minutes + 1):
+                    s0, e0 = j * minutes, min(j * minutes + minutes - 1, 374)
+                    seg = [saved[k] for k in range(s0, e0 + 1) if k in saved]
+                    if s0 <= 374 and seg:
+                        out.append((d.isoformat(), j, seg[0][0], max(b[1] for b in seg), min(b[2] for b in seg), seg[-1][3]))
+                continue
+            if tok is None:
+                continue
+            d0 = datetime.combine(d, datetime.min.time())
+            for ts, o, h, l, c in self._candles(d0.replace(hour=9, minute=15), d0.replace(hour=15, minute=30), minutes,
+                                                exchange=config.OPT_EXCH, token=tok):
+                s0 = minute_index(ts)
+                if 0 <= s0 <= 374:
+                    out.append((d.isoformat(), s0 // minutes, o, h, l, c))
+        return out
 
     # ---- WebSocket chain pre-subscription -------------------------------------
     def prewarm_chains(self):
@@ -225,7 +349,7 @@ class LiveContext(Context):
             return None
         leg.symbol, leg.token = r
         feed.subscribe([leg.token])
-        q, avg = orders.execute(leg.symbol, leg.token, leg.qty, "SELL", leg.tag)
+        q, avg = orders.execute(leg.symbol, leg.token, leg.qty, leg.side, leg.tag)
         if not q or avg is None:
             print(f"[ERROR] [{leg.strategy}] ENTRY FAILED {leg.symbol} ({reason})")
             return None
@@ -234,9 +358,10 @@ class LiveContext(Context):
         leg.entry_dt = f"{datetime.now():%Y-%m-%d %H:%M:%S}"
         Strategy.set_stops(leg)
         if config.PLACE_BROKER_SL and leg.disaster_sl:
-            leg.broker_sl_oid = orders.place_stoploss(leg.symbol, leg.token, leg.qty, leg.disaster_sl, leg.tag)
+            leg.broker_sl_oid = orders.place_stoploss(leg.symbol, leg.token, leg.qty, leg.disaster_sl, leg.tag,
+                                                      side=_exit_side(leg))
         store.put_leg(self.st, leg)
-        print(f"[ENTRY] [{leg.strategy}] {reason} SELL {leg.symbol} qty={leg.qty} @ {leg.entry_price} "
+        print(f"[ENTRY] [{leg.strategy}] {reason} {leg.side} {leg.symbol} qty={leg.qty} @ {leg.entry_price} "
               f"SL(close)={leg.sl} disaster={leg.disaster_sl} ref={leg.meta.get('ref_price')}")
         return leg
 
@@ -255,7 +380,7 @@ class LiveContext(Context):
                 self.record_broker_sl_fill(leg, avg)
                 return True
             orders.cancel(leg.broker_sl_oid, "STOPLOSS")
-        q, avg = orders.execute(leg.symbol, leg.token, leg.qty, "BUY", leg.tag, emergency=reason.startswith("EMERGENCY"))
+        q, avg = orders.execute(leg.symbol, leg.token, leg.qty, _exit_side(leg), leg.tag, emergency=reason.startswith("EMERGENCY"))
         if not q:
             print(f"[ERROR] [{leg.strategy}] EXIT FAILED {leg.symbol} ({reason}) - STILL OPEN, CHECK THE BROKER")
             return False
@@ -272,7 +397,7 @@ class LiveContext(Context):
         leg.exit_reason = reason
         net = journal.record(self.st, leg)
         store.put_leg(self.st, leg)
-        print(f"[EXIT] [{leg.strategy}] {reason} BUY {leg.symbol} qty={leg.qty} @ {leg.exit_price} "
+        print(f"[EXIT] [{leg.strategy}] {reason} {_exit_side(leg)} {leg.symbol} qty={leg.qty} @ {leg.exit_price} "
               f"(entry {leg.entry_price}) net Rs {net:,.0f}")
 
     def run_deferred_exits(self):
@@ -291,7 +416,8 @@ class LiveContext(Context):
                 status, _ = orders.sl_status(leg.broker_sl_oid)
                 if status in ("open", "trigger pending", "pending", "modified"):
                     continue                     # still resting (restart during the day)
-                leg.broker_sl_oid = orders.place_stoploss(leg.symbol, leg.token, leg.qty, leg.disaster_sl, leg.tag)
+                leg.broker_sl_oid = orders.place_stoploss(leg.symbol, leg.token, leg.qty, leg.disaster_sl, leg.tag,
+                                                          side=_exit_side(leg))
                 store.put_leg(self.st, leg)
 
     def open_legs(self, strategy):

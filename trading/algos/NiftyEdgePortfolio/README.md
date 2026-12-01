@@ -13,6 +13,8 @@ independent plug-in with its own on/off switch, lots, order tag, state and P&L.
 | `btst9` | Daily. 09:20 close: per side, strike nearest ₹100 (next weekly on expiry day). Sell on the candle after a close ≤ 50% of that. SL 1.5× on closes. Exit next session 09:20. | 2 |
 | `st10` | 10-min Supertrend(10,3) on spot. On a flip, close the short and sell the ATM option against the trend (PE in an up-trend, CE in a down-trend), next weekly on expiry day; roll at 09:20 on expiry day. Naked, held overnight. | 1 |
 | `stbt` | Daily "Sell Today Buy Tomorrow". Range = spot 09:15–11:14. First 1-min close beyond it (11:15–15:15): UP → sell PE ATM+200, DOWN → sell CE ATM−200 (next weekly on expiry day). SL: spot 0.5% against, on 1-min high/low, overnight included. Exit next session 09:35. Added 26 Nov 2026 — paper first. | 1 |
+| `upsurge_ce` | Option **buying** (P44, Upsurge masterclass). NIFTY near-month **futures** 3-min bars: close > Supertrend(10,3), RSI(14) > 75, close > pivot R1, close > upper Bollinger(20, 3.5), Williams %R > −10 → BUY nearest-expiry CE with premium nearest ₹250. Exit: bar close < Supertrend, 15% stop on 1-min option closes trailed 15/15, or 15:15. Intraday. Added 1 Dec 2026 — paper first. | 3 |
+| `upsurge_pe` | Option **buying** (P44). NIFTY **spot** 3-min bars from the 09:20 bar: close < lower Bollinger(20, 3), RSI < 25, close < S1, ADX(14) < 30, close < Supertrend(10,4) → BUY PE nearest ₹250. Exit: bar close > Supertrend, 20% stop, or 15:15. Added 1 Dec 2026 — paper first. | 3 |
 
 ## Layout
 ```
@@ -29,7 +31,8 @@ risk/guard.py      daily loss limit, portfolio drawdown stop + HALT file, margin
                    disaster stops, broker-SL fill detection, manual-trade guard
 state/store.py     multi-day JSON state (overnight legs + indicator state survive restarts)
 state/journal.py   closed trades with charges -> runtime/journal.csv; equity peak for the drawdown stop
-strategies/        strangle60.py  otm4_1day.py  btst9.py  st10.py  stbt.py  (+ base.py)
+strategies/        strangle60.py  otm4_1day.py  btst9.py  st10.py  stbt.py  upsurge.py  (+ base.py)
+indicators.py      Supertrend / RSI / Bollinger / Williams %R / ADX (batch = backtest; Runner = incremental, same values)
 replay/            replay.py (runs the live strategy code on your 1-min CSVs) + compare_backtest.py
 ```
 
@@ -52,6 +55,7 @@ then `python -m replay.compare_backtest --replay replay/replay_trades.csv --rese
 | btst9 | 742 / 767 (96.7%) |
 | st10 | 1,713 / 1,736 (98.7%) |
 | stbt | 69 / 69 trades Jan–Apr 2024 (same strikes and entry times; SL exits 1 min later in replay) |
+| upsurge_ce + upsurge_pe | 186 / 186 trades 2021 → Nov 2026 (same dates, times, strikes and entry prices; the 80 SL exits fill 1 min later in replay, ~0.5 pt/trade). Replay needs `NIFTY_FUT_near_1min.csv` in the data folder for upsurge_ce. |
 
 Every difference traced so far is a limitation of the research panels, where the live
 code follows the rule correctly: strikes outside the panel's ±500 window, the next
@@ -102,3 +106,8 @@ Credentials come from the environment / `trading/.env` (`ANGELONE_CLIENT_ID`, `A
 ## Strategy-wise P&L
 - `python pnl.py` (today) · `--week` · `--month` · `--all` · `--day YYYY-MM-DD` · `--from/--to` — realised P&L per strategy after charges, from `runtime/journal.csv`, plus the open legs. No broker login needed.
 - At the daily shutdown (15:31) `app.log` gets a `[REPORT]` table for today and for the month to date.
+
+## Long legs and the NIFTY future (added 1 Dec 2026)
+- Legs carry a `side`. Shorts are opened with SELL and closed with BUY as before; **long legs** (`side="BUY"`, upsurge_*) are opened with BUY and closed with SELL. Their resting broker stop is a STOPLOSS_LIMIT **SELL** below the market, and the intrabar disaster stop fires when LTP <= the level.
+- upsurge_ce reads the NIFTY **near-month future** (nearest expiry on/after today, the same roll as the backtest series). At start the engine subscribes it (`[FUT] tracking ...`), 1-min bars are built from ticks (getCandleData NFO fills gaps), saved to `runtime/bars_fut/`, and the previous 10 sessions warm the indicators (saved files first, getCandleData for missing days - first deploy downloads them).
+- "Margin" for the buying strategies is the premium paid (~₹16k per lot); 3 lots each ≈ ₹49k per trade. CE and PE never overlapped in the backtest.

@@ -71,6 +71,17 @@ def run():
         ctx.prewarm_chains()
     except Exception as e:
         print(f"[WARNING] [ENGINE] chain pre-subscribe failed (REST quotes will be used): {e}")
+    if any(getattr(s, "chart", None) == "fut" for s in strategies):
+        try:
+            ctx.track_future()
+        except Exception as e:
+            print(f"[WARNING] [ENGINE] NIFTY future tracking failed (futures-chart strategies will skip): {e}")
+    for s in strategies:                      # warm indicator history before the open (API calls at 09:00, not 09:17)
+        if hasattr(s, "_day_setup"):
+            try:
+                print(f"[ENGINE] {s.name} indicator warm-up: {'ok' if s._day_setup(ctx) else 'NOT READY (will retry at the first bar)'}")
+            except Exception as e:
+                print(f"[WARNING] [ENGINE] {s.name} warm-up failed (retried at the first bar): {e}")
     print(f"[ENGINE] resumed {len(store.legs(st))} open legs from {config.STATE_FILE}: "
           f"{[(l.strategy, l.symbol, l.qty, l.entry_price) for l in store.legs(st)]}")
     last_min = None

@@ -79,6 +79,9 @@ STRATEGIES = {
     "btst9":      {"enabled": True, "lots": 2, "tag": "NEP_BTST9", "margin_per_lot": 158000},   # per side (1 leg)
     "st10":       {"enabled": True, "lots": 1, "tag": "NEP_ST10",  "margin_per_lot": 158000},   # 1 short ATM leg
     "stbt":       {"enabled": True, "lots": 1, "tag": "NEP_STBT",  "margin_per_lot": 182000},   # 1 short 200-ITM leg
+    # P44 Upsurge option BUYING (added 1 Dec 2026, paper): long options, so "margin" = premium paid (~Rs250 x 65 per lot)
+    "upsurge_ce": {"enabled": True, "lots": 3, "tag": "NEP_UPCE", "margin_per_lot": 20000},
+    "upsurge_pe": {"enabled": True, "lots": 3, "tag": "NEP_UPPE", "margin_per_lot": 20000},
 }
 
 # Minute index m: 0 = 09:15 candle ... 374 = 15:29 candle.
@@ -141,6 +144,24 @@ STBT = {
 }
 
 # ============================ ORDERS ============================
+
+# Upsurge option-buying systems (backtest P44: NIFTY_DTE_EDGE_RESEARCH/code/p44_upsurge_option_buying.py)
+UPSURGE_CE = {
+    "bar_minutes": 3, "history_days": 10,      # indicators warmed on the previous 10 sessions of 3-min futures bars
+    "st_mult": 3.0, "bb_k": 3.5, "rsi_level": 75, "wr_level": -10,
+    "target_premium": 250.0, "strike_range": 1500,
+    "sl_mult": 0.85, "trail_step": 0.15,       # 15% stop on 1-min option closes, trailed 15/15
+    "disaster_mult": 0.70,                     # resting broker SELL stop if this process dies
+    "exit_minute": 360, "max_entries": 10, "first_bar_close_minute": 2,
+}
+UPSURGE_PE = {
+    "bar_minutes": 3, "history_days": 10,      # spot chart
+    "st_mult": 4.0, "bb_k": 3.0, "rsi_level": 25, "adx_max": 30,
+    "target_premium": 250.0, "strike_range": 1500,
+    "sl_mult": 0.80, "trail_step": None,       # 20% stop, no trail
+    "disaster_mult": 0.65,
+    "exit_minute": 360, "max_entries": 10, "first_bar_close_minute": 5,   # skip the 09:15-09:17 bar
+}
 PRODUCT_TYPE = "CARRYFORWARD"  # NRML: no broker auto square-off; needed for overnight legs
 ORDER_MAX_RETRIES = 5
 ORDER_RETRY_DELAY = 2
@@ -180,6 +201,7 @@ RUNTIME_DIR = ALGO_DIR / "runtime"       # git-ignored
 STATE_FILE = RUNTIME_DIR / "state.json"  # multi-day (overnight legs survive restarts)
 JOURNAL_FILE = RUNTIME_DIR / "journal.csv"
 BARS_DIR = RUNTIME_DIR / "bars"          # 1-min NIFTY bars per day (tick-built), reused for restarts and ST10 history
+BARS_FUT_DIR = RUNTIME_DIR / "bars_fut"  # same for the NIFTY near-month future (upsurge_ce)
 CHAIN_WS_RANGE = 2000                      # pre-subscribe CE/PE strikes ATM +/- this on the WebSocket (nearest 2 expiries)
 HALT_FILE = RUNTIME_DIR / "HALTED"       # created by the portfolio stop; delete by hand to resume
 
