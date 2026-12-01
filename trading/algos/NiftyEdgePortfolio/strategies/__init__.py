@@ -4,6 +4,7 @@ from strategies.otm4_1day import Otm4OneDay
 from strategies.btst9 import Btst9
 from strategies.st10 import St10
 from strategies.stbt import Stbt
+from strategies.upsurge import UpsurgeCE, UpsurgePE
 
 REGISTRY = {
     "strangle60": Strangle60,
@@ -11,4 +12,6 @@ REGISTRY = {
     "btst9": Btst9,
     "st10": St10,
     "stbt": Stbt,
+    "upsurge_ce": UpsurgeCE,
+    "upsurge_pe": UpsurgePE,
 }

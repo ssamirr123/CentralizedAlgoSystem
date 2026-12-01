@@ -115,6 +115,14 @@ class Context(ABC):
         """Completed bars of the previous `days` sessions (before today), oldest first:
         [(date_iso, j, open, high, low, close), ...]. Used to warm up indicators."""
 
+    def fut_bars(self, minutes: int) -> list[tuple]:
+        """Like spot_bars() for the NIFTY near-month future (only strategies on the futures chart use it)."""
+        raise NotImplementedError
+
+    def fut_history_bars(self, minutes: int, days: int | None) -> list[tuple]:
+        """Like spot_history_bars() for the NIFTY near-month future."""
+        raise NotImplementedError
+
     def previous_session(self) -> date | None:
         """The trading session before today (None if unknown)."""
         return None

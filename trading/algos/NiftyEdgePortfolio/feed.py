@@ -60,24 +60,26 @@ def market_live() -> bool:
 
 # ---- 1-min NIFTY bars built from WebSocket ticks (no API calls; getCandleData only backfills gaps) ----
 _bars = {"day": None, "m": {}, "partial": set(), "last_ts": None}
+_fut = {"token": None, "bars": {"day": None, "m": {}, "partial": set(), "last_ts": None}}   # NIFTY near-month future
 
 
-def _note_index_bar(px: float, now=None):
+def _note_bar(store: dict, px: float, now=None):
+    """Add one tick to a tick-built 1-min bar store (index or future)."""
     from datetime import datetime
     now = now or datetime.now()
     m = now.hour * 60 + now.minute - 555
     if not 0 <= m <= 374:
         return
     d = now.date()
-    if _bars["day"] != d:
-        _bars.update(day=d, m={}, partial=set(), last_ts=None)
-    last = _bars["last_ts"]
+    if store["day"] != d:
+        store.update(day=d, m={}, partial=set(), last_ts=None)
+    last = store["last_ts"]
     if last is None or (now - last).total_seconds() > 60:
-        _bars["partial"].add(m)          # first tick after a start / outage: this minute may be incomplete
-    _bars["last_ts"] = now
-    b = _bars["m"].get(m)
+        store["partial"].add(m)          # first tick after a start / outage: this minute may be incomplete
+    store["last_ts"] = now
+    b = store["m"].get(m)
     if b is None:
-        _bars["m"][m] = [px, px, px, px]
+        store["m"][m] = [px, px, px, px]
     else:
         if px > b[1]:
             b[1] = px
@@ -86,12 +88,39 @@ def _note_index_bar(px: float, now=None):
         b[3] = px
 
 
+def _note_index_bar(px: float, now=None):
+    _note_bar(_bars, px, now)
+
+
+def _store_bars(store: dict, day=None):
+    from datetime import date
+    if store["day"] != (day or date.today()):
+        return {}, set()
+    return {k: tuple(v) for k, v in list(store["m"].items())}, set(store["partial"])
+
+
 def index_bars(day=None):
     """{minute: (o, h, l, c)} of tick-built bars for today, and the set of minutes that may be incomplete."""
-    from datetime import date
-    if _bars["day"] != (day or date.today()):
-        return {}, set()
-    return {k: tuple(v) for k, v in list(_bars["m"].items())}, set(_bars["partial"])
+    return _store_bars(_bars, day)
+
+
+def set_future(token: str):
+    """Track the NIFTY near-month future: subscribe it (NFO) and build its 1-min bars from ticks.
+    A new token (monthly roll) starts a fresh bar store."""
+    token = str(token)
+    if _fut["token"] != token:
+        _fut["token"] = token
+        _fut["bars"] = {"day": None, "m": {}, "partial": set(), "last_ts": None}
+    subscribe([token], exchange_type=2)
+
+
+def future_token():
+    return _fut["token"]
+
+
+def future_bars(day=None):
+    """Same as index_bars() for the tracked NIFTY future."""
+    return _store_bars(_fut["bars"], day)
 
 
 def _on_data(wsapp, message):
@@ -104,6 +133,8 @@ def _on_data(wsapp, message):
         if tok == config.INDEX_TOKEN:
             _note_index_price(px)
             _note_index_bar(px)
+        elif tok == _fut["token"]:
+            _note_bar(_fut["bars"], px)
     except Exception as e:
         print(f"[WS ERROR] on_data: {e}")
 

@@ -53,9 +53,35 @@ class ReplayData:
         self.all_dates = sorted(self.ohlc)                       # every session (for DTE counting)
         self.dates = [d for d in self.all_dates if nbars[d] >= 360]   # sessions the backtests traded
         self.expiries = sorted(pd.read_csv(os.path.join(root, "Expiry.csv")).Dates.astype(str).tolist())
+        self.fut_ohlc = {}                                        # NIFTY near-month future (optional file)
+        fpath = os.path.join(root, "NIFTY_FUT_near_1min.csv")
+        if os.path.exists(fpath):
+            fu = pd.read_csv(fpath, usecols=["Date", "Time", "Open", "High", "Low", "Close"])
+            fu["m"] = fu.Time.str.slice(0, 2).astype(int) * 60 + fu.Time.str.slice(3, 5).astype(int) - 555
+            fu = fu[(fu.m >= 0) & (fu.m < 375)].drop_duplicates(["Date", "m"], keep="last")
+            for d, g in fu.groupby("Date"):
+                if len(g) < 300:
+                    continue
+                a = {}
+                for col in ("Open", "High", "Low", "Close"):
+                    x = np.full(375, np.nan)
+                    x[g.m.values] = g[col].values
+                    a[col[0]] = pd.Series(x).ffill().bfill().values
+                self.fut_ohlc[str(d)] = a
+        self.fut_dates = sorted(self.fut_ohlc)
 
     def bars(self, d: str, n: int):
         a = self.ohlc[d]
+        out = []
+        for j, s in enumerate(range(0, 375, n)):
+            t = min(s + n - 1, 374)
+            out.append((j, t, a["O"][s], a["H"][s:t + 1].max(), a["L"][s:t + 1].min(), a["C"][t]))
+        return out
+
+    def fbars(self, d: str, n: int):
+        a = self.fut_ohlc.get(d)
+        if a is None:
+            return []
         out = []
         for j, s in enumerate(range(0, 375, n)):
             t = min(s + n - 1, 374)
@@ -105,6 +131,15 @@ class ReplayContext(Context):
         prev = [d for d in self.data.dates if d < t]
         prev = prev if days is None else prev[-days:]
         return [(d, j, o, h, l, c) for d in prev for j, _t, o, h, l, c in self.data.bars(d, minutes)]
+
+    def fut_bars(self, minutes):
+        return [(j, o, h, l, c) for j, t, o, h, l, c in self.data.fbars(self.today.isoformat(), minutes) if t <= self.minute]
+
+    def fut_history_bars(self, minutes, days):
+        t = self.today.isoformat()
+        prev = [d for d in self.data.fut_dates if d < t]
+        prev = prev if days is None else prev[-days:]
+        return [(d, j, o, h, l, c) for d in prev for j, _t, o, h, l, c in self.data.fbars(d, minutes)]
 
     def _arr(self, expiry, strike, opt, day=None):
         days = self.data.opt_days(expiry if isinstance(expiry, str) else expiry.isoformat(), int(strike), opt)
