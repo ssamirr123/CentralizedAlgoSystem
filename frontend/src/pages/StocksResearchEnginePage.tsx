@@ -188,7 +188,8 @@ export function StocksResearchEnginePage() {
         <div className="inline-note" style={{ marginTop: 8 }}>
           {sched?.enabled
             ? `Scheduled: NSE daily at ${sched.nse_run_time_ist} IST (Mon–Fri)` +
-              (sched.us_watchlist.length ? `; US watchlist (${sched.us_watchlist.length}) at ${sched.us_run_time_ist} IST` : "")
+              (sched.us_watchlist.length ? `; US watchlist (${sched.us_watchlist.length}) at ${sched.us_run_time_ist} IST` : "") +
+              "."
             : "Daily schedule is off (set STOCKS_RESEARCH_SCHEDULE_ENABLED=true on the server)."}
           {sched ? ` Fundamentals are cached for ${sched.fundamentals_ttl_days} days.` : ""}
         </div>
