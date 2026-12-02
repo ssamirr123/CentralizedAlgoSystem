@@ -30,3 +30,11 @@ export const useSubmitScan = () => {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["stocks-research", "history"] }),
   });
 };
+
+export const useSymbolSearch = (q: string, market: StockMarket) =>
+  useQuery({
+    queryKey: ["stocks-research", "search", market, q.trim().toLowerCase()],
+    queryFn: () => api.searchSymbols(q.trim(), market),
+    enabled: q.trim().length >= 2,
+    staleTime: 10 * 60_000,
+  });

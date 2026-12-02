@@ -86,11 +86,14 @@ npm run dev                                  # Vite dev server, proxies /api
 - a **volume spike**: last session's volume > 2× the average of the previous 20 sessions;
 - **RSI(14, daily, Wilder) > 50**.
 
-Results are ranked by score, with volume ratio as the tiebreak. Each row shows ticker, name, price, P/E, score, volume ratio and RSI.
+Results are ranked by score, with volume ratio as the tiebreak. Each row shows ticker, name, price, P/E, score, volume ratio and RSI. The UI follows the NIFTY 50 scorecard design: band-count tiles, filter pills plus a search box, sortable columns, and a colour-coded metric grid (green = 1, amber = 0.5, red = 0).
 
 **Universes.**
 - `NSE`: the Nifty 500 constituents (NSE `ind_nifty500list.csv`, cached; override the source with `STOCKS_RESEARCH_NIFTY500_CSV`). Yahoo symbols are `<SYM>.NS`.
-- `US`: only the tickers the user types (comma-separated, ≤ 100). There is deliberately no full-exchange scan.
+- `NSE` can also scan only the stocks you search for (`universe=CUSTOM`, ≤ 100).
+- `US`: only the stocks the user searches for (≤ 100). There is deliberately no full-exchange scan.
+- **Search:** `GET /api/stocks-research/search?q=&market=` finds stocks by company name or ticker. It uses Yahoo search, falls back to the Nifty 500 list for NSE, and is cached for 10 minutes.
+- **Searched lists:** `show_all=true` lists every searched stock with ✓/✗ for each rule (`passes`, `passed_all`). Full passes are ranked first.
 
 **Score.** This is the Study-to-Win "Master Method" stage-1 checklist (10 metrics, 1 point each), adapted to yfinance data:
 - Points per metric: **0.5** if the multi-year baseline and the latest value both pass the benchmark, plus **0.5** if the latest value is also at least as good as the baseline.

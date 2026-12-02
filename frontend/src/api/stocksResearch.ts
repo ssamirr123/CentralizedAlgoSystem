@@ -1,6 +1,13 @@
 // Stocks Research Engine API client -- 1:1 with trading/stocks_research/router.py.
 import { apiRequest } from "./client";
-import type { ScanRequest, ScanRun, StockMarket, StocksResearchConfig, SubmitScanResponse } from "./stocksResearchTypes";
+import type {
+  ScanRequest,
+  ScanRun,
+  StockMarket,
+  StocksResearchConfig,
+  SubmitScanResponse,
+  SymbolMatch,
+} from "./stocksResearchTypes";
 
 export const getStocksResearchConfig = () => apiRequest<StocksResearchConfig>("/api/stocks-research/config");
 
@@ -15,3 +22,6 @@ export const getLatestScan = (market: StockMarket) =>
 
 export const listScans = (market?: StockMarket, limit = 15) =>
   apiRequest<ScanRun[]>("/api/stocks-research/scans", { query: { market, limit } });
+
+export const searchSymbols = (q: string, market: StockMarket) =>
+  apiRequest<SymbolMatch[]>("/api/stocks-research/search", { query: { q, market, limit: 10 } });

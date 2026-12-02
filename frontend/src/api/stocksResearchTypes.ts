@@ -17,9 +17,13 @@ export interface StocksResearchConfig {
   };
 }
 
+export type ScanUniverse = "NIFTY500" | "CUSTOM";
+
 export interface ScanRequest {
   market: StockMarket;
   tickers?: string[];
+  universe?: ScanUniverse;
+  show_all?: boolean;
   min_score?: number;
   volume_multiple?: number;
   rsi_min?: number;
@@ -50,6 +54,16 @@ export interface ScanResultRow {
   volume_ratio: number;
   rsi: number;
   bar_date: string;
+  passes?: { volume: boolean; rsi: boolean; score: boolean };
+  passed_all?: boolean;
+}
+
+export interface SymbolMatch {
+  ticker: string;
+  yahoo_symbol: string;
+  name: string;
+  exchange: string | null;
+  type: string | null;
 }
 
 export interface ScanFunnel {
@@ -72,7 +86,7 @@ export interface ScanRun {
   stage: string | null;
   progress_done: number;
   progress_total: number;
-  params: Required<ScanRequest>;
+  params: Required<Omit<ScanRequest, "universe" | "show_all">> & { universe?: ScanUniverse; show_all?: boolean };
   funnel: ScanFunnel | null;
   error: string | null;
   requested_by: string | null;

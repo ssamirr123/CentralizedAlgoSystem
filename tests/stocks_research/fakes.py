@@ -68,3 +68,10 @@ class FakeFetcher:
     def fundamentals(self, sym):
         self.fund_calls.append(sym)
         return self.fund_map.get(sym)
+
+    def search(self, query, market, limit=10):
+        from trading.stocks_research.fetchers import match_universe
+        if market == "NSE":
+            return match_universe(self.universe, query, limit)
+        return [{"ticker": "MSFT", "yahoo_symbol": "MSFT", "name": "Microsoft Corporation", "exchange": "NASDAQ",
+                 "type": "EQUITY"}] if "micro" in query.lower() else []

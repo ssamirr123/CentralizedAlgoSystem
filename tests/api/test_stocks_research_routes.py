@@ -9,7 +9,7 @@ from tests.stocks_research.fakes import FakeFetcher, bars, great_raw
 @pytest.fixture(autouse=True)
 def _inline_fake(monkeypatch):
     fake = FakeFetcher(
-        universe=[{"symbol": "AAA", "name": "Aaa", "industry": "X"}],
+        universe=[{"symbol": "AAA", "name": "Aaa Industries", "industry": "X"}],
         price_map={"AAA.NS": bars(last_volume_mult=3), "MSFT": bars(last_volume_mult=3)},
         fund_map={"AAA.NS": great_raw(), "MSFT": great_raw(currency="USD")},
     )
@@ -65,3 +65,31 @@ def test_unknown_market_and_missing_scan(client, bearer):
     h = bearer(role="viewer")
     assert client.post("/api/stocks-research/scans", json={"market": "LSE"}, headers=h).status_code == 422
     assert client.get("/api/stocks-research/scans/nope", headers=h).status_code == 404
+
+
+def test_nse_custom_search_scan_lists_every_stock(client, bearer):
+    h = bearer(role="viewer")
+    assert client.post("/api/stocks-research/scans", json={"market": "NSE", "universe": "CUSTOM"},
+                       headers=h).status_code == 422
+    r = client.post("/api/stocks-research/scans",
+                    json={"market": "NSE", "universe": "custom", "tickers": ["aaa"], "show_all": True}, headers=h)
+    assert r.status_code == 202, r.text
+    run = r.json()["run"]
+    assert run["params"]["universe"] == "CUSTOM" and run["params"]["show_all"] is True
+    got = client.get(f"/api/stocks-research/scans/{run['scan_id']}", headers=h).json()
+    assert got["results"][0]["ticker"] == "AAA" and got["results"][0]["passes"]["volume"] is True
+
+
+def test_symbol_search(client, bearer):
+    from trading.stocks_research import service as svc
+    svc._SEARCH_CACHE.clear()
+    h = bearer(role="viewer")
+    r = client.get("/api/stocks-research/search", params={"q": "zzz", "market": "NSE"}, headers=h)
+    assert r.status_code == 200 and r.json() == []
+    r = client.get("/api/stocks-research/search", params={"q": "aaa ind", "market": "NSE"}, headers=h)
+    assert [x["ticker"] for x in r.json()] == ["AAA"]      # matched by company name
+    r = client.get("/api/stocks-research/search", params={"q": "aaa", "market": "NSE"}, headers=h)
+    assert [x["ticker"] for x in r.json()] == ["AAA"]
+    r = client.get("/api/stocks-research/search", params={"q": "micro", "market": "US"}, headers=h)
+    assert r.json()[0]["name"] == "Microsoft Corporation"
+    assert client.get("/api/stocks-research/search", params={"q": "x", "market": "NSE"}, headers=h).json() == []

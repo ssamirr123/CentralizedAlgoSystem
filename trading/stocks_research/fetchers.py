@@ -30,6 +30,7 @@ class Fetcher(Protocol):
     def universe_nse(self) -> list[dict]: ...
     def prices(self, yahoo_symbols: list[str]) -> dict[str, pd.DataFrame]: ...
     def fundamentals(self, yahoo_symbol: str) -> dict | None: ...
+    def search(self, query: str, market: str, limit: int = 10) -> list[dict]: ...
 
 
 def yahoo_symbol(market: str, symbol: str) -> str:
@@ -37,6 +38,53 @@ def yahoo_symbol(market: str, symbol: str) -> str:
     if market == "NSE" and not s.endswith(".NS"):
         return f"{s}.NS"
     return s
+
+
+US_EXCHANGES = {"NYQ", "NMS", "NGM", "NCM", "ASE", "PCX", "BTS", "NYS", "NAS"}
+NSE_EXCHANGES = {"NSI"}
+
+
+def filter_search_quotes(quotes: list[dict], market: str, limit: int = 10) -> list[dict]:
+    """Keep equities/ETFs listed on the chosen market and shape them for the UI."""
+    allowed = NSE_EXCHANGES if market == "NSE" else US_EXCHANGES
+    out: list[dict] = []
+    for q in quotes or []:
+        sym = str(q.get("symbol") or "").upper()
+        if not sym or q.get("exchange") not in allowed or q.get("quoteType") not in ("EQUITY", "ETF"):
+            continue
+        ticker = sym.removesuffix(".NS") if market == "NSE" else sym
+        if any(o["ticker"] == ticker for o in out):
+            continue
+        out.append({"ticker": ticker, "yahoo_symbol": sym,
+                    "name": q.get("longname") or q.get("shortname") or ticker,
+                    "exchange": q.get("exchDisp") or q.get("exchange"), "type": q.get("quoteType")})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def match_universe(rows: list[dict], query: str, limit: int = 10) -> list[dict]:
+    """Offline fallback for NSE: match a query against the Nifty 500 list."""
+    q = query.strip().upper()
+    if not q:
+        return []
+    scored = []
+    for r in rows:
+        sym, name = r["symbol"].upper(), (r.get("name") or "").upper()
+        if sym == q:
+            rank = 0
+        elif sym.startswith(q):
+            rank = 1
+        elif name.startswith(q):
+            rank = 2
+        elif q in name or q in sym:
+            rank = 3
+        else:
+            continue
+        scored.append((rank, sym, r))
+    scored.sort(key=lambda x: (x[0], x[1]))
+    return [{"ticker": s, "yahoo_symbol": f"{s}.NS", "name": r.get("name") or s, "exchange": "NSE", "type": "EQUITY"}
+            for _, s, r in scored[:limit]]
 
 
 def parse_nifty500_csv(text: str) -> list[dict]:
@@ -194,3 +242,22 @@ class YFinanceFetcher:
         if not raw["years"] and raw["pe"] is None:
             return None
         return raw
+
+    def search(self, query: str, market: str, limit: int = 10) -> list[dict]:
+        import yfinance as yf
+
+        q = query.strip()
+        if len(q) < 2:
+            return []
+        try:
+            quotes = yf.Search(q, max_results=25, news_count=0, lists_count=0).quotes
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("symbol search failed for %r: %s", q, exc)
+            quotes = []
+        out = filter_search_quotes(quotes, market, limit)
+        if not out and market == "NSE":
+            try:
+                out = match_universe(self.universe_nse(), q, limit)
+            except Exception:  # noqa: BLE001
+                out = []
+        return out

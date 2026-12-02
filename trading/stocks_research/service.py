@@ -87,6 +87,25 @@ def execute(scan_id: str, params: ScanParams, fetcher: Fetcher | None = None) ->
                               completed_at=datetime.now(timezone.utc))
 
 
+_SEARCH_CACHE: dict[tuple[str, str], tuple[float, list[dict]]] = {}
+_SEARCH_TTL_S = 600
+
+
+def search_symbols(query: str, market: str, limit: int = 10) -> list[dict]:
+    """Typeahead lookup by name or ticker, cached for 10 minutes per query."""
+    import time as _time
+
+    key = (market, query.strip().lower())
+    hit = _SEARCH_CACHE.get(key)
+    if hit and _time.monotonic() - hit[0] < _SEARCH_TTL_S:
+        return hit[1][:limit]
+    out = _fetcher_factory().search(query, market, max(limit, 10))
+    if len(_SEARCH_CACHE) > 500:
+        _SEARCH_CACHE.clear()
+    _SEARCH_CACHE[key] = (_time.monotonic(), out)
+    return out[:limit]
+
+
 def recover_interrupted() -> int:
     n = repository.recover_interrupted()
     if n:

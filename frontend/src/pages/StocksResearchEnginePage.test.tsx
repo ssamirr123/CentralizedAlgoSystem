@@ -59,7 +59,7 @@ describe("StocksResearchEnginePage", () => {
     expect(screen.getByText("47.9")).toBeInTheDocument();
     expect(screen.getByText("2.50×")).toBeInTheDocument();
     expect(screen.getByText("61.2")).toBeInTheDocument();
-    expect(screen.getByText(/NSE daily at 16:15 IST/)).toBeInTheDocument();
+    expect(screen.getByText(/Nifty 500 daily at 16:15 IST/)).toBeInTheDocument();
   });
 
   it("expands the score breakdown", async () => {
@@ -69,18 +69,36 @@ describe("StocksResearchEnginePage", () => {
     expect(screen.getByText("Valuation (PEG)")).toBeInTheDocument();
   });
 
-  it("requires tickers for a US scan and sends them uppercased", async () => {
-    vi.mocked(api.getLatestScan).mockResolvedValue(null);
-    vi.mocked(api.submitScan).mockResolvedValue({ created: true, run: { ...RUN, scan_id: "s2", market: "US", status: "QUEUED", results: null } });
-    vi.mocked(api.getScan).mockResolvedValue({ ...RUN, scan_id: "s2", market: "US", status: "RUNNING", stage: "PRICES" });
+  it("shows band tiles, the metric grid and filters", async () => {
     renderWithProviders(<StocksResearchEnginePage />);
-    fireEvent.click(screen.getByRole("button", { name: /US · your tickers/ }));
+    await waitFor(() => screen.getByText("BEL"));
+    expect(screen.getByText("Average score")).toBeInTheDocument();
+    expect(screen.getByText("Exceptional (≥ 8.5)")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Filter results"), { target: { value: "zzz" } });
+    expect(screen.getByText("No stock matches this filter.")).toBeInTheDocument();
+  });
+
+  it("searches NSE stocks by name and sends the picked tickers", async () => {
+    vi.mocked(api.getLatestScan).mockResolvedValue(null);
+    vi.mocked(api.searchSymbols).mockResolvedValue([
+      { ticker: "RELIANCE", yahoo_symbol: "RELIANCE.NS", name: "Reliance Industries Limited", exchange: "NSE", type: "EQUITY" },
+    ]);
+    vi.mocked(api.submitScan).mockResolvedValue({ created: true, run: { ...RUN, scan_id: "s2", status: "QUEUED", results: null } });
+    vi.mocked(api.getScan).mockResolvedValue({ ...RUN, scan_id: "s2", status: "RUNNING", stage: "PRICES" });
+    renderWithProviders(<StocksResearchEnginePage />);
+    fireEvent.click(screen.getByRole("button", { name: "Search stocks" }));
     fireEvent.click(screen.getByRole("button", { name: "Run scan" }));
-    expect(await screen.findByText(/Enter at least one US ticker/)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/US tickers/), { target: { value: "aapl, msft aapl" } });
+    expect(await screen.findByText(/add at least one NSE stock/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Search NSE stocks"), { target: { value: "relian" } });
+    const option = await screen.findByText("Reliance Industries Limited", {}, { timeout: 2000 });
+    fireEvent.mouseDown(option);
+    fireEvent.change(screen.getByLabelText("Search NSE stocks"), { target: { value: "tcs" } });
+    fireEvent.keyDown(screen.getByLabelText("Search NSE stocks"), { key: "Enter" });
     fireEvent.click(screen.getByRole("button", { name: "Run scan" }));
     await waitFor(() =>
-      expect(api.submitScan).toHaveBeenCalledWith(expect.objectContaining({ market: "US", tickers: ["AAPL", "MSFT"] })),
+      expect(api.submitScan).toHaveBeenCalledWith(
+        expect.objectContaining({ market: "NSE", universe: "CUSTOM", tickers: ["RELIANCE", "TCS"], show_all: true }),
+      ),
     );
     expect(await screen.findByText("Price, volume & RSI")).toBeInTheDocument();
   });

@@ -110,3 +110,49 @@ def test_run_due_scans_once_per_day(monkeypatch):
     assert service.run_due_scans(now) == ["NSE"]
     repository.update_run(calls[0][0], status="COMPLETED")
     assert service.run_due_scans(now) == []
+
+
+def test_nse_custom_list_show_all_marks_each_rule():
+    f = _fetcher()
+    p = ScanParams(market="NSE", universe="CUSTOM", tickers=("aaa", "BBB.NS", "CCC", "ZZZ"), show_all=True)
+    out = run_scan(p, f)
+    tickers = [r["ticker"] for r in out.results]
+    assert tickers[0] == "AAA" and out.results[0]["passed_all"] is True
+    assert set(tickers) == {"AAA", "BBB", "CCC"}          # ZZZ has no prices -> reported, not listed
+    assert out.funnel["missing_prices"] == ["ZZZ"]
+    bbb = next(r for r in out.results if r["ticker"] == "BBB")
+    assert bbb["passes"] == {"volume": False, "rsi": True, "score": True} and not bbb["passed_all"]
+    ccc = next(r for r in out.results if r["ticker"] == "CCC")
+    assert ccc["passes"]["score"] is False
+    assert out.funnel["score_pass"] == 1
+    assert "DDD.NS" not in f.fund_calls                    # Nifty 500 list never loaded
+
+
+def test_show_all_lists_stock_without_fundamentals():
+    f = _fetcher()
+    f.fund_map.pop("BBB.NS")
+    out = run_scan(ScanParams(market="NSE", universe="CUSTOM", tickers=("BBB",), show_all=True), f)
+    assert out.results[0]["band"] == "No data" and out.results[0]["passed_all"] is False
+
+
+def test_show_all_is_ignored_for_full_nifty500():
+    f = _fetcher()
+    out = run_scan(ScanParams(market="NSE", show_all=True), f)
+    assert [r["ticker"] for r in out.results] == ["AAA"]
+    assert sorted(f.fund_calls) == ["AAA.NS", "CCC.NS"]
+
+
+def test_symbol_search_filters_and_falls_back():
+    from trading.stocks_research.fetchers import filter_search_quotes, match_universe
+    quotes = [
+        {"symbol": "RELIANCE.NS", "longname": "Reliance Industries Limited", "exchange": "NSI", "quoteType": "EQUITY"},
+        {"symbol": "RELIANCE.BO", "longname": "Reliance Industries Limited", "exchange": "BSE", "quoteType": "EQUITY"},
+        {"symbol": "RELI", "shortname": "Reliance Global", "exchange": "NCM", "quoteType": "EQUITY"},
+        {"symbol": "RELX", "shortname": "RELX opt", "exchange": "NYQ", "quoteType": "OPTION"},
+    ]
+    assert [q["ticker"] for q in filter_search_quotes(quotes, "NSE")] == ["RELIANCE"]
+    assert [q["ticker"] for q in filter_search_quotes(quotes, "US")] == ["RELI"]
+    rows = [{"symbol": "RELIANCE", "name": "Reliance Industries Ltd."}, {"symbol": "TCS", "name": "Tata Consultancy"},
+            {"symbol": "TATASTEEL", "name": "Tata Steel Ltd."}]
+    assert [r["ticker"] for r in match_universe(rows, "tata")] == ["TATASTEEL", "TCS"]
+    assert [r["ticker"] for r in match_universe(rows, "rel")] == ["RELIANCE"]
