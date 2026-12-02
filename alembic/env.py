@@ -34,6 +34,7 @@ from trading.database import models  # noqa: E402,F401  (registers all tables)
 from trading.ai_research import models as ai_research_models  # noqa: E402,F401
 from trading.ai_research.backtest import models as ai_research_backtest_models  # noqa: E402,F401
 from trading.ai_options_research import models as ai_options_research_models  # noqa: E402,F401
+from trading.stocks_research import models as stocks_research_models  # noqa: E402,F401
 
 config = context.config
 

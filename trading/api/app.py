@@ -38,6 +38,7 @@ from trading.api.options_routes import router as options_router  # noqa: E402
 from trading.api.realtime.ws import router as realtime_router  # noqa: E402
 from trading.api.routes import router as control_center_router  # noqa: E402
 from trading.api.straddle_pulse_routes import router as straddle_pulse_router  # noqa: E402
+from trading.stocks_research.router import router as stocks_research_router  # noqa: E402
 from trading.api.security.bootstrap import bootstrap_admin  # noqa: E402
 from trading.api.watcher import stale_heartbeat_watcher  # noqa: E402
 from trading.core.config import load_settings  # noqa: E402
@@ -86,6 +87,23 @@ async def lifespan(_: FastAPI):
     except Exception:  # noqa: BLE001
         logger.exception("ai_research backtest interrupted-job recovery failed")
 
+    # Stocks Research Engine: a scan left QUEUED/RUNNING by a previous
+    # process is marked FAILED (INTERRUPTED); the daily scheduler is opt-in.
+    try:
+        from trading.stocks_research.service import recover_interrupted as recover_stock_scans
+
+        recover_stock_scans()
+    except Exception:  # noqa: BLE001
+        logger.exception("stocks_research interrupted-scan recovery failed")
+    stocks_scheduler_task = None
+    if load_settings().stocks_research_schedule_enabled:
+        try:
+            from trading.stocks_research.service import scheduler_loop as stocks_scheduler_loop
+
+            stocks_scheduler_task = asyncio.create_task(stocks_scheduler_loop())
+        except Exception:  # noqa: BLE001
+            logger.exception("stocks_research scheduler failed to start")
+
     watcher_task = None
     if not _watcher_disabled():
         watcher_task = asyncio.create_task(stale_heartbeat_watcher())
@@ -115,6 +133,8 @@ async def lifespan(_: FastAPI):
     yield
     if watcher_task is not None:
         watcher_task.cancel()
+    if stocks_scheduler_task is not None:
+        stocks_scheduler_task.cancel()
     if md_scheduler is not None:
         try:
             await md_scheduler.shutdown()
@@ -191,6 +211,7 @@ def create_app() -> FastAPI:
     app.include_router(ai_research_market_data_router, prefix="/api")
     app.include_router(ai_research_router, prefix="/api")
     app.include_router(ai_options_research_router, prefix="/api")
+    app.include_router(stocks_research_router, prefix="/api")  # /api/stocks-research/*
     if load_settings().realtime_enabled:
         app.include_router(realtime_router, prefix="/api")  # WS /api/ws (Stage 19)
     return app
