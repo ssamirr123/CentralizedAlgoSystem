@@ -282,6 +282,27 @@ class Settings:
     )
     day_loss_limit: float = field(default_factory=lambda: _env_float("DAY_LOSS_LIMIT", 10000.0))
 
+    # --- Stocks Research Engine (trading/stocks_research) ------------
+    # The page + manual scans always work. The daily scheduler is opt-in.
+    stocks_research_schedule_enabled: bool = field(
+        default_factory=lambda: _env_bool("STOCKS_RESEARCH_SCHEDULE_ENABLED")
+    )
+    stocks_research_nse_run_time: str = field(
+        default_factory=lambda: _env("STOCKS_RESEARCH_NSE_RUN_TIME", "16:15")
+    )
+    stocks_research_us_run_time: str = field(
+        default_factory=lambda: _env("STOCKS_RESEARCH_US_RUN_TIME", "03:00")
+    )
+    stocks_research_us_watchlist: str = field(
+        default_factory=lambda: _env("STOCKS_RESEARCH_US_WATCHLIST")
+    )
+    stocks_research_fundamentals_ttl_days: int = field(
+        default_factory=lambda: _env_int("STOCKS_RESEARCH_FUNDAMENTALS_TTL_DAYS", 7)
+    )
+    stocks_research_nifty500_csv: str = field(
+        default_factory=lambda: _env("STOCKS_RESEARCH_NIFTY500_CSV")
+    )
+
     # --- AWS / Lambda ----------------------------------------
     aws_region: str = field(default_factory=lambda: _env("AWS_REGION"))
     lambda_function_name: str = field(default_factory=lambda: _env("LAMBDA_FUNCTION_NAME"))

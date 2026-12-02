@@ -16,6 +16,7 @@ import { RiskPage } from "@/pages/RiskPage";
 import { SystemHealthPage } from "@/pages/SystemHealthPage";
 import { AdminPage } from "@/pages/AdminPage";
 import { AiResearchPage } from "@/pages/AiResearchPage";
+import { StocksResearchEnginePage } from "@/pages/StocksResearchEnginePage";
 
 export interface NavChild {
   path: string;
@@ -71,6 +72,7 @@ export const NAV_ROUTES: NavRoute[] = [
   },
   { path: "/commands", label: "Commands", element: CommandsPage, permission: "VIEW" },
   { path: "/ai-research", label: "AI Research Engine", element: AiResearchPage, permission: "VIEW" },
+  { path: "/stocks-research", label: "Stocks Research Engine", element: StocksResearchEnginePage, permission: "VIEW" },
   { path: "/admin", label: "Administration", element: AdminPage, permission: "ADMIN" },
 ];
 
