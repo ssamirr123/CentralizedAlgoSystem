@@ -570,3 +570,27 @@ def test_upsurge_live_paper_path_buy_entry_sell_exit_and_journal(nep, monkeypatc
         r = list(csv.DictReader(fh))[-1]
     assert float(r["gross_rs"]) == round((199.5 - 240.5) * 195, 2)                       # a long loses when price falls
     assert float(r["net_rs"]) < float(r["gross_rs"])
+
+
+def test_upsurge_history_download_waits_for_startup_delay(nep, monkeypatch):
+    """No getCandleData before ctx.history_not_before; waiting is not a failed warm-up (no 15-min retry lock)."""
+    import time as _t
+    config = importlib.import_module("config")
+    S = importlib.import_module("strategies.upsurge").UpsurgePE
+    d = date(2026, 6, 2)
+    ctx = _UpCtx(d, [d], 25000.0, {})
+    calls = []
+
+    def hist(n, days):
+        calls.append((n, days))
+        return [("2026-06-01", j, 25000.0 + j, 25010.0 + j, 24990.0 + j, 25005.0 + j) for j in range(125)]
+
+    ctx.spot_history_bars = hist
+    ctx.history_not_before = _t.time() + 300
+    s = S(config.UPSURGE_PE, lots=3, tag="T", lot_size=65)
+    ctx.minute = -1
+    assert s._day_setup(ctx) is None and calls == []
+    assert getattr(s, "_setup_fail", (None,))[0] is None
+    ctx.history_not_before = _t.time() - 1               # delay over: downloads at once, no retry wait
+    assert s._day_setup(ctx) is not None and len(calls) == 1
+    assert config.WARMUP_DELAY_SEC == 300

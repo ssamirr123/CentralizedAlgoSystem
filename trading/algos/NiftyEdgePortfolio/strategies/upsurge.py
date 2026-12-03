@@ -16,6 +16,7 @@ entry on the bar where a position was open. Intraday only.
 """
 from __future__ import annotations
 
+import time
 from datetime import date
 
 import numpy as np
@@ -37,6 +38,8 @@ class _UpsurgeBuy(Strategy):
             return self._setup[1]
         last_fail = getattr(self, "_setup_fail", (None, -999))
         if last_fail[0] == key and ctx.minute - last_fail[1] < 15:     # failed warm-up: retry at most every 15 min
+            return None
+        if time.time() < getattr(ctx, "history_not_before", 0.0):   # start-up delay: no download yet, not a failure
             return None
         n = p["bar_minutes"]
         hist = ctx.fut_history_bars(n, p.get("history_days")) if self.chart == "fut" else ctx.spot_history_bars(n, p.get("history_days"))
