@@ -164,6 +164,9 @@ UPSURGE_PE = {
 }
 PRODUCT_TYPE = "CARRYFORWARD"  # NRML: no broker auto square-off; needed for overnight legs
 ORDER_MAX_RETRIES = 5
+# Indicator-history downloads (getCandleData) wait this long after start-up, so they do not
+# collide with the login / instrument / chain calls and hit Angel's "exceeding access rate".
+WARMUP_DELAY_SEC = int(os.getenv("NEP_WARMUP_DELAY_SEC", "300"))
 ORDER_RETRY_DELAY = 2
 LIMIT_SLIPPAGE = 0.50          # Rs the limit walks toward the market on each re-price
 FILL_TIMEOUT = 20              # seconds to wait for a fill (re-pricing every PENDING_TIMEOUT)

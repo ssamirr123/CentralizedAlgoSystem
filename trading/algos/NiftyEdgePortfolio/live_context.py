@@ -34,6 +34,7 @@ class LiveContext(Context):
         self.today = date.today()
         self.minute = -1
         self.block_new = False
+        self.history_not_before = 0.0  # epoch seconds; indicator history is not downloaded before this
         self.day_pnl = 0.0
         self._bars_cache = {}       # (minutes, minute) -> bars (only complete results are cached)
         self._api_m1 = {}           # minute -> (o, h, l, c) from getCandleData backfill (today)

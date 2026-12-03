@@ -58,6 +58,15 @@ def _print_pnl_report(ctx):
         print(f"[WARNING] [REPORT] strategy P&L report failed: {e}")
 
 
+def _warm_up(ctx, strategies):
+    """Download indicator history once the start-up delay has passed (failures are retried at the next bars)."""
+    for s in strategies:
+        try:
+            print(f"[ENGINE] {s.name} indicator warm-up: {'ok' if s._day_setup(ctx) else 'NOT READY (will retry at the next bars)'}")
+        except Exception as e:
+            print(f"[WARNING] [ENGINE] {s.name} warm-up failed (retried at the next bars): {e}")
+
+
 def run():
     st = store.load()
     ctx = LiveContext(st)
@@ -76,14 +85,15 @@ def run():
             ctx.track_future()
         except Exception as e:
             print(f"[WARNING] [ENGINE] NIFTY future tracking failed (futures-chart strategies will skip): {e}")
-    for s in strategies:                      # warm indicator history before the open (API calls at 09:00, not 09:17)
-        if hasattr(s, "_day_setup"):
-            try:
-                print(f"[ENGINE] {s.name} indicator warm-up: {'ok' if s._day_setup(ctx) else 'NOT READY (will retry at the first bar)'}")
-            except Exception as e:
-                print(f"[WARNING] [ENGINE] {s.name} warm-up failed (retried at the first bar): {e}")
+    # Indicator history (getCandleData) is downloaded WARMUP_DELAY_SEC after start-up, not with the
+    # login burst: at a 09:00 start it runs ~09:05, still before the open.
+    ctx.history_not_before = time.time() + config.WARMUP_DELAY_SEC
     print(f"[ENGINE] resumed {len(store.legs(st))} open legs from {config.STATE_FILE}: "
           f"{[(l.strategy, l.symbol, l.qty, l.entry_price) for l in store.legs(st)]}")
+    warmers = [s for s in strategies if hasattr(s, "_day_setup")]
+    if warmers:
+        print(f"[ENGINE] indicator warm-up scheduled at {datetime.fromtimestamp(ctx.history_not_before):%H:%M:%S} "
+              f"(NEP_WARMUP_DELAY_SEC={config.WARMUP_DELAY_SEC})")
     last_min = None
     day_started = False
     warned_not_live = False
@@ -96,6 +106,9 @@ def run():
 
     while not config.kill_switch:
         now = datetime.now()
+        if warmers and time.time() >= ctx.history_not_before:
+            _warm_up(ctx, warmers)
+            warmers = []
         if (now.hour, now.minute) >= config.SHUTDOWN_AFTER:
             print("[STARTUP] STRATEGY STOPPED - after close, state saved, stopping for the day")
             _print_pnl_report(ctx)
