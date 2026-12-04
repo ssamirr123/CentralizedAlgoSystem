@@ -112,6 +112,12 @@ def run():
         if (now.hour, now.minute) >= config.SHUTDOWN_AFTER:
             print("[STARTUP] STRATEGY STOPPED - after close, state saved, stopping for the day")
             _print_pnl_report(ctx)
+            if day_started:                            # a trading day: save any missing history for tomorrow's warm-up
+                try:
+                    ctx.persist_bars()
+                    ctx.backfill_history()
+                except Exception as e:
+                    print(f"[WARNING] [HISTORY] end-of-day backfill failed (warm-up will download instead): {e}")
             break
         if is_stop_requested(config.ALGO_NAME):
             print("[STARTUP] STRATEGY STOPPED - stop requested by the control centre - stopping (open legs are kept and resumed on restart)")

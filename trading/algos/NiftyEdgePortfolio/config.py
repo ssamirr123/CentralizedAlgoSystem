@@ -167,6 +167,15 @@ ORDER_MAX_RETRIES = 5
 # Indicator-history downloads (getCandleData) wait this long after start-up, so they do not
 # collide with the login / instrument / chain calls and hit Angel's "exceeding access rate".
 WARMUP_DELAY_SEC = int(os.getenv("NEP_WARMUP_DELAY_SEC", "300"))
+# getCandleData (history) pacing: Angel refuses bursts ("exceeding access rate") well below its published
+# 3 req/s, so history calls are spaced HISTORY_MIN_INTERVAL apart and retried with 2/4/8 s back-off.
+HISTORY_MIN_INTERVAL = 1.0
+HISTORY_RETRIES = 4
+HISTORY_RETRY_DELAY = 2.0
+# End-of-day backfill (15:31, after the close): every session of the last N that is not saved yet is
+# downloaded once and saved, so the next morning's warm-up reads only files (no getCandleData).
+HISTORY_BACKFILL_DAYS = 20       # spot: st10 uses 20 sessions, upsurge_pe 10
+HISTORY_BACKFILL_FUT_DAYS = 10   # future: upsurge_ce uses 10 sessions
 ORDER_RETRY_DELAY = 2
 LIMIT_SLIPPAGE = 0.50          # Rs the limit walks toward the market on each re-price
 FILL_TIMEOUT = 20              # seconds to wait for a fill (re-pricing every PENDING_TIMEOUT)
