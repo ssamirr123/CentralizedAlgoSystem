@@ -63,3 +63,24 @@ def test_double_straddle_survives_download_failure(patched, monkeypatch, tmp_pat
     # Previous csv with a future expiry -> reused.
     (tmp_path / "nifty_token.csv").write_text("token,symbol,expiry\n1,NIFTY01JAN2099X,01JAN2099\n")
     token_file.download_token()
+
+
+def test_scrip_master_cache_uses_a_per_process_temp_file(tmp_path, monkeypatch):
+    """Two algos starting together must not rename each other's half-written temp file."""
+    import os as _os
+    monkeypatch.setattr(scrip_master.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(scrip_master.time, "sleep", lambda s: None)
+    seen = []
+    real_replace = _os.replace
+
+    def spy(src, dst):
+        seen.append(src)
+        return real_replace(src, dst)
+    monkeypatch.setattr(scrip_master.os, "replace", spy)
+
+    class _R:
+        def raise_for_status(self): pass
+        def json(self): return [{"name": "NIFTY"}]
+    monkeypatch.setattr(scrip_master.requests, "get", lambda *a, **k: _R())
+    scrip_master.load_scrip_master()
+    assert seen and seen[0].endswith(f".{_os.getpid()}.tmp")
