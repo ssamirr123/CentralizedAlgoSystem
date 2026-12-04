@@ -83,11 +83,13 @@ class LiveContext(Context):
     def previous_session(self):
         return instruments.previous_trading_days(self.today, 1)[-1]
 
-    def _candles(self, frm: datetime, to: datetime, minutes: int, exchange: str | None = None, token: str | None = None):
+    def _candles(self, frm: datetime, to: datetime, minutes: int, exchange: str | None = None, token: str | None = None,
+                 retries: int | None = None):
         interval = {1: "ONE_MINUTE", 3: "THREE_MINUTE", 5: "FIVE_MINUTE", 10: "TEN_MINUTE", 15: "FIFTEEN_MINUTE"}[minutes]
         r = orders._retry(lambda _: config.objconn.getCandleData({
             "exchange": exchange or config.INDEX_EXCH, "symboltoken": token or config.INDEX_TOKEN, "interval": interval,
-            "fromdate": frm.strftime("%Y-%m-%d %H:%M"), "todate": to.strftime("%Y-%m-%d %H:%M")}), "getCandleData", retries=3)
+            "fromdate": frm.strftime("%Y-%m-%d %H:%M"), "todate": to.strftime("%Y-%m-%d %H:%M")}), "getCandleData",
+            retries=retries or config.HISTORY_RETRIES, delay=config.HISTORY_RETRY_DELAY, api=True)
         out = []
         for row in (r or {}).get("data") or []:
             ts = datetime.fromisoformat(str(row[0]))
@@ -108,7 +110,7 @@ class LiveContext(Context):
             self._last_backfill = time.time()
             d0 = datetime.combine(self.today, datetime.min.time())
             frm = d0.replace(hour=9, minute=15) + timedelta(minutes=min(need))
-            for ts, o, h, l, c in self._candles(frm, d0.replace(hour=15, minute=30), 1):
+            for ts, o, h, l, c in self._candles(frm, d0.replace(hour=15, minute=30), 1, retries=2):
                 j = minute_index(ts)
                 if 0 <= j <= self.minute:
                     self._api_m1[j] = (o, h, l, c)
@@ -192,7 +194,8 @@ class LiveContext(Context):
             self._fut_last_backfill = time.time()
             d0 = datetime.combine(self.today, datetime.min.time())
             frm = d0.replace(hour=9, minute=15) + timedelta(minutes=min(need))
-            for ts, o, h, l, c in self._candles(frm, d0.replace(hour=15, minute=30), 1, exchange=config.OPT_EXCH, token=tok):
+            for ts, o, h, l, c in self._candles(frm, d0.replace(hour=15, minute=30), 1, exchange=config.OPT_EXCH, token=tok,
+                                                retries=2):
                 j = minute_index(ts)
                 if 0 <= j <= self.minute:
                     self._fut_api_m1[j] = (o, h, l, c)
@@ -243,29 +246,9 @@ class LiveContext(Context):
         return bars
 
     def fut_history_bars(self, minutes, days):
-        """Previous sessions' futures bars: saved files first; getCandleData (current contract) for days not saved."""
-        days = days or 10
-        tok = feed.future_token()
-        prev = instruments.previous_trading_days(self.today, days)
-        out = []
-        for d in prev:
-            saved = self._load_fut_day(d)
-            if len(saved) >= 370:
-                for j in range(0, 375 // minutes + 1):
-                    s0, e0 = j * minutes, min(j * minutes + minutes - 1, 374)
-                    seg = [saved[k] for k in range(s0, e0 + 1) if k in saved]
-                    if s0 <= 374 and seg:
-                        out.append((d.isoformat(), j, seg[0][0], max(b[1] for b in seg), min(b[2] for b in seg), seg[-1][3]))
-                continue
-            if tok is None:
-                continue
-            d0 = datetime.combine(d, datetime.min.time())
-            for ts, o, h, l, c in self._candles(d0.replace(hour=9, minute=15), d0.replace(hour=15, minute=30), minutes,
-                                                exchange=config.OPT_EXCH, token=tok):
-                s0 = minute_index(ts)
-                if 0 <= s0 <= 374:
-                    out.append((d.isoformat(), s0 // minutes, o, h, l, c))
-        return out
+        """Previous sessions' futures bars (current near-month contract): saved files first; a missing day is
+        downloaded once as 1-min bars and saved, so it is never fetched again."""
+        return self._history(minutes, days or 10, fut=True)
 
     # ---- WebSocket chain pre-subscription -------------------------------------
     def prewarm_chains(self):
@@ -313,28 +296,101 @@ class LiveContext(Context):
         return bars
 
     def spot_history_bars(self, minutes, days):
-        """Previous sessions' bars: saved bar files first (complete days), getCandleData only for days not saved."""
-        days = days or 20
-        prev = instruments.previous_trading_days(self.today, days)
-        out, rest_days = [], 0
-        for d in prev:
-            saved = self._load_day_bars(d)
-            if len(saved) >= 370:
-                for j in range(0, 375 // minutes + 1):
-                    s0, e0 = j * minutes, min(j * minutes + minutes - 1, 374)
-                    seg = [saved[k] for k in range(s0, e0 + 1) if k in saved]
-                    if s0 <= 374 and seg:
-                        out.append((d.isoformat(), j, seg[0][0], max(b[1] for b in seg), min(b[2] for b in seg), seg[-1][3]))
-                continue
-            rest_days += 1
-            d0 = datetime.combine(d, datetime.min.time())     # one call per day keeps within the API's range limits
-            for ts, o, h, l, c in self._candles(d0.replace(hour=9, minute=15), d0.replace(hour=15, minute=30), minutes):
-                s0 = minute_index(ts)
-                if 0 <= s0 <= 374:
-                    out.append((d.isoformat(), s0 // minutes, o, h, l, c))
-        if rest_days:
-            print(f"[HISTORY] {len(prev) - rest_days} day(s) from saved bars, {rest_days} via getCandleData")
+        """Previous sessions' bars: saved bar files first; a missing day is downloaded once as 1-min bars and saved."""
+        return self._history(minutes, days or 20, fut=False)
+
+    # ---- history: saved files, download-once, end-of-day backfill ---------------
+    @staticmethod
+    def _aggregate(d, m1, minutes):
+        out = []
+        for j in range(0, 375 // minutes + 1):
+            s0, e0 = j * minutes, min(j * minutes + minutes - 1, 374)
+            seg = [m1[k] for k in range(s0, e0 + 1) if k in m1]
+            if s0 <= 374 and seg:
+                out.append((d.isoformat(), j, seg[0][0], max(b[1] for b in seg), min(b[2] for b in seg), seg[-1][3]))
         return out
+
+    def _save_day(self, d, bars, fut):
+        folder = config.BARS_FUT_DIR if fut else config.BARS_DIR
+        os.makedirs(str(folder), exist_ok=True)
+        f = self._fut_file(d) if fut else self._bars_file(d)
+        with open(f + ".tmp", "w") as fh:
+            json.dump({str(k): list(v) for k, v in sorted(bars.items())}, fh)
+        os.replace(f + ".tmp", f)
+
+    def _download_day(self, d, fut):
+        """One getCandleData call: a whole past session as 1-min bars, saved to the bar files when it came back."""
+        kw = {}
+        if fut:
+            tok = feed.future_token()
+            if tok is None:
+                return {}
+            kw = dict(exchange=config.OPT_EXCH, token=tok)
+        d0 = datetime.combine(d, datetime.min.time())
+        bars = {}
+        for ts, o, h, l, c in self._candles(d0.replace(hour=9, minute=15), d0.replace(hour=15, minute=30), 1, **kw):
+            j = minute_index(ts)
+            if 0 <= j <= 374:
+                bars[j] = (o, h, l, c)
+        if bars:
+            try:
+                self._save_day(d, bars, fut)
+            except Exception as e:
+                print(f"[WARNING] [HISTORY] could not save {d} bars: {e}")
+        return bars
+
+    def _day_m1(self, d, fut):
+        """(1-min bars, downloaded?, ok?) for a past session. ok = a full saved day, or whatever the API returned
+        for that day (a short session such as Muhurat stays short); not ok = nothing usable (the download failed)."""
+        saved = self._load_fut_day(d) if fut else self._load_day_bars(d)
+        if len(saved) >= 370:
+            return saved, False, True
+        if fut and feed.future_token() is None:
+            return saved, False, bool(saved)
+        got = self._download_day(d, fut)
+        if got:
+            return (got if len(got) >= len(saved) else saved), True, True
+        return saved, True, False
+
+    def _history(self, minutes, days, fut):
+        prev = instruments.previous_trading_days(self.today, days)
+        out, fetched, missing = [], 0, []
+        for d in prev:
+            m1, dl, ok = self._day_m1(d, fut)
+            fetched += dl
+            if not ok:
+                missing.append(d.isoformat())
+            out += self._aggregate(d, m1, minutes)
+        self.history_missing = missing          # upsurge warm-up reports NOT READY while any day is missing
+        if fetched or missing:
+            print(f"[HISTORY] {'future' if fut else 'spot'}: {len(prev) - fetched} day(s) from saved bars, {fetched} downloaded"
+                  + (f" - MISSING {', '.join(missing)}" if missing else " and saved"))
+        return out
+
+    def backfill_history(self, days=None, fut_days=None):
+        """After the close: download and save every recent session (today included) that has no complete bar file,
+        spot and future, paced by HISTORY_MIN_INTERVAL - so the next morning's warm-up needs no getCandleData calls."""
+        jobs = []
+        for fut, n in ((False, days or config.HISTORY_BACKFILL_DAYS), (True, fut_days or config.HISTORY_BACKFILL_FUT_DAYS)):
+            if fut and feed.future_token() is None:
+                continue
+            sessions = instruments.previous_trading_days(self.today, n - 1) + [self.today]
+            for d in sessions:
+                saved = self._load_fut_day(d) if fut else self._load_day_bars(d)
+                if len(saved) < 370:
+                    jobs.append((d, fut))
+        if not jobs:
+            print("[HISTORY] end-of-day backfill: all recent sessions already saved (no download needed)")
+            return 0, []
+        done, failed = 0, []
+        for d, fut in jobs:
+            if self._download_day(d, fut):
+                done += 1
+            else:
+                failed.append(f"{'fut ' if fut else ''}{d.isoformat()}")
+        print(f"[HISTORY] end-of-day backfill: {done} of {len(jobs)} missing day(s) downloaded and saved"
+              + (f" - FAILED {', '.join(failed)} (retried at the next close or morning warm-up)" if failed else ""))
+        return done, failed
 
     # ---- orders --------------------------------------------------------
     def _deferred_ids(self):

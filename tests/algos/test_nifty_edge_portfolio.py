@@ -594,3 +594,93 @@ def test_upsurge_history_download_waits_for_startup_delay(nep, monkeypatch):
     ctx.history_not_before = _t.time() - 1               # delay over: downloads at once, no retry wait
     assert s._day_setup(ctx) is not None and len(calls) == 1
     assert config.WARMUP_DELAY_SEC == 300
+
+
+# ---------------------------------------------------------------- history: download once, end-of-day backfill
+def _hist_ctx(nep_mods, monkeypatch, tmp_path, today, prev_days, api_days):
+    """LiveContext with bar folders in tmp_path; getCandleData answers full 1-min days for dates in api_days."""
+    from datetime import datetime as _dt
+    config, feed, instruments, LC = nep_mods
+    monkeypatch.setattr(config, "BARS_DIR", tmp_path / "bars")
+    monkeypatch.setattr(config, "BARS_FUT_DIR", tmp_path / "bars_fut")
+    monkeypatch.setattr(instruments, "previous_trading_days", lambda d, n: prev_days[-n:] if n > 0 else [])
+    monkeypatch.setattr(feed, "future_token", lambda: None)
+    calls = []
+
+    def candles(frm, to, minutes, exchange=None, token=None, retries=None):
+        calls.append((frm.date(), minutes, token))
+        if frm.date() not in api_days:
+            return []
+        return [(_dt.combine(frm.date(), _dt.min.time()).replace(hour=9, minute=15) + __import__("datetime").timedelta(minutes=j),
+                 100.0 + j, 101.0 + j, 99.0 + j, 100.5 + j) for j in range(375)]
+    c = LC.__new__(LC)
+    c.today = today
+    c._candles = candles
+    return c, calls
+
+
+def _nep_mods():
+    return (importlib.import_module("config"), importlib.import_module("feed"),
+            importlib.import_module("instruments"), importlib.import_module("live_context").LiveContext)
+
+
+def test_history_day_is_downloaded_once_then_read_from_file(nep, monkeypatch, tmp_path):
+    from datetime import date as _d
+    d1, d2, today = _d(2026, 6, 1), _d(2026, 6, 2), _d(2026, 6, 3)
+    c, calls = _hist_ctx(_nep_mods(), monkeypatch, tmp_path, today, [d1, d2], {d1, d2})
+    h = c.spot_history_bars(3, 2)
+    assert len(calls) == 2 and all(m == 1 for _, m, _ in calls)        # one 1-min download per missing day
+    assert len(h) == 2 * 125 and c.history_missing == []
+    assert (tmp_path / "bars" / "2026-06-01.json").exists()             # saved
+    calls.clear()
+    h2 = c.spot_history_bars(3, 2)
+    assert calls == [] and h2 == h                                       # next time: files only, no API call
+
+
+def test_history_missing_day_makes_upsurge_not_ready(nep, monkeypatch, tmp_path):
+    from datetime import date as _d
+    config = importlib.import_module("config")
+    d1, d2, today = _d(2026, 6, 1), _d(2026, 6, 2), _d(2026, 6, 3)
+    c, calls = _hist_ctx(_nep_mods(), monkeypatch, tmp_path, today, [d1, d2], {d1})      # d2: API fails
+    logs = []
+    c.log = logs.append
+    c.minute = -1
+    c.history_not_before = 0.0
+    S = importlib.import_module("strategies.upsurge").UpsurgePE
+    s = S(config.UPSURGE_PE, lots=3, tag="T", lot_size=65)
+    assert s._day_setup(c) is None
+    assert c.history_missing == ["2026-06-02"]
+    assert any("NOT READY" in m and "2026-06-02" in m for m in logs)
+    assert s._setup_fail[0] == today.isoformat()                         # retried later, not cached as ok
+
+
+def test_end_of_day_backfill_downloads_only_unsaved_sessions(nep, monkeypatch, tmp_path, capsys):
+    from datetime import date as _d
+    d1, d2, today = _d(2026, 6, 1), _d(2026, 6, 2), _d(2026, 6, 3)
+    c, calls = _hist_ctx(_nep_mods(), monkeypatch, tmp_path, today, [d1, d2], {d1, d2, today})
+    c._save_day(d1, {j: (1.0, 1.0, 1.0, 1.0) for j in range(375)}, False)   # d1 already saved
+    done, failed = c.backfill_history(days=3, fut_days=3)
+    assert [d for d, _, _ in calls] == [d2, today] and done == 2 and failed == []
+    assert "2 of 2 missing day(s) downloaded and saved" in capsys.readouterr().out
+    calls.clear()
+    assert c.backfill_history(days=3, fut_days=3) == (0, [])              # nothing left to fetch
+    assert calls == []
+
+
+def test_history_calls_are_paced_and_logged_as_api(nep, monkeypatch, capsys):
+    orders = importlib.import_module("broker.orders")
+    config = importlib.import_module("config")
+    clock = [1000.0]; sleeps = []
+    monkeypatch.setattr(orders.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(orders.time, "sleep", lambda s: (sleeps.append(round(s, 2)), clock.__setitem__(0, clock[0] + s)))
+    monkeypatch.setattr(orders, "_hist_last", 0.0); monkeypatch.setattr(orders, "_last", 0.0)
+    assert orders._retry(lambda a: {"ok": 1}, "getCandleData", api=True) == {"ok": 1}
+    sleeps.clear()
+    assert orders._retry(lambda a: {"ok": 2}, "getCandleData", api=True) == {"ok": 2}
+    assert sleeps and max(sleeps) >= config.HISTORY_MIN_INTERVAL - 0.01      # second call waited ~1 s
+
+    def denied(a):
+        raise RuntimeError("Access denied because of exceeding access rate")
+    assert orders._retry(denied, "getCandleData", retries=2, delay=2.0, api=True) is None
+    out = capsys.readouterr().out
+    assert "[API RETRY] getCandleData 1/2" in out and "[API FAILED] getCandleData" in out and "[ORDER" not in out

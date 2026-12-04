@@ -64,7 +64,7 @@ def load_scrip_master() -> list[dict]:
         raise last_exc  # type: ignore[misc]
 
     try:
-        tmp = path + ".tmp"
+        tmp = f"{path}.{os.getpid()}.tmp"     # per process: two algos starting at 09:00 must not share it
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(rows, fh)
         os.replace(tmp, path)

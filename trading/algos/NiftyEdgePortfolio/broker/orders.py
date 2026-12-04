@@ -22,6 +22,8 @@ import feed
 _API_MIN_INTERVAL = 0.35
 _gate = threading.Lock()
 _last = 0.0
+_hist_gate = threading.Lock()
+_hist_last = 0.0
 _ob_lock = threading.Lock()
 _ob_ts = 0.0
 _pos_lock = threading.Lock()
@@ -38,11 +40,26 @@ def _throttle():
         _last = time.monotonic()
 
 
-def _retry(fn, label, retries=None, delay=None):
+def _throttle_history():
+    """getCandleData calls at least HISTORY_MIN_INTERVAL apart (on top of the general API gate)."""
+    global _hist_last
+    gap = float(getattr(config, "HISTORY_MIN_INTERVAL", 1.0))
+    with _hist_gate:
+        w = gap - (time.monotonic() - _hist_last)
+        if w > 0:
+            time.sleep(w)
+        _hist_last = time.monotonic()
+
+
+def _retry(fn, label, retries=None, delay=None, api=False):
+    """api=True: a market-data call (logged as [API RETRY]/[API FAILED], not as an order) paced by _throttle_history."""
     retries = retries or config.ORDER_MAX_RETRIES
     delay = config.ORDER_RETRY_DELAY if delay is None else delay
+    tag = "API" if api else "ORDER"
     for attempt in range(1, retries + 1):
         try:
+            if api:
+                _throttle_history()
             _throttle()
             r = fn(attempt)
             if r is not None:
@@ -51,9 +68,9 @@ def _retry(fn, label, retries=None, delay=None):
         except Exception as e:
             msg = str(e).lower()
             back = max(delay, 1.0) * (2 ** (attempt - 1)) if ("access rate" in msg or "access denied" in msg) else delay
-            print(f"[ORDER RETRY] {label} {attempt}/{retries}: {e}")
+            print(f"[{tag} RETRY] {label} {attempt}/{retries}: {e}")
         time.sleep(back)
-    print(f"[ORDER FAILED] {label}: retries exhausted")
+    print(f"[{tag} FAILED] {label}: retries exhausted")
     return None
 
 

@@ -44,7 +44,10 @@ class _UpsurgeBuy(Strategy):
         n = p["bar_minutes"]
         hist = ctx.fut_history_bars(n, p.get("history_days")) if self.chart == "fut" else ctx.spot_history_bars(n, p.get("history_days"))
         out = None
-        if hist:
+        missing = list(getattr(ctx, "history_missing", None) or [])
+        if hist and missing:
+            ctx.log(f"[{self.name}] indicator warm-up NOT READY: history missing for {', '.join(missing)} - retrying in 15 min")
+        elif hist:
             prev_day = hist[-1][0]
             prev = [b for b in hist if b[0] == prev_day]
             r1, s1 = indicators.classic_pivots(max(b[3] for b in prev), min(b[4] for b in prev), prev[-1][5])
