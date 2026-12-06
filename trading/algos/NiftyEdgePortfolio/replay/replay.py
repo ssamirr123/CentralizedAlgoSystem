@@ -37,7 +37,7 @@ from strategies import REGISTRY  # noqa: E402
 class ReplayData:
     def __init__(self, root: str):
         self.root = root
-        sp = pd.read_csv(os.path.join(root, "2021to2026_Nifty_Spot.csv"))
+        sp = pd.read_csv(os.path.join(root, getattr(config, "REPLAY_SPOT_FILE", "2021to2026_Nifty_Spot.csv")))
         sp["m"] = sp.Time.str.slice(0, 2).astype(int) * 60 + sp.Time.str.slice(3, 5).astype(int) - 555
         sp = sp[(sp.m >= 0) & (sp.m < 375)].drop_duplicates(["Date", "m"], keep="last")
         self.ohlc = {}
@@ -52,7 +52,7 @@ class ReplayData:
             nbars[d] = len(g)
         self.all_dates = sorted(self.ohlc)                       # every session (for DTE counting)
         self.dates = [d for d in self.all_dates if nbars[d] >= 360]   # sessions the backtests traded
-        self.expiries = sorted(pd.read_csv(os.path.join(root, "Expiry.csv")).Dates.astype(str).tolist())
+        self.expiries = sorted(e for e in pd.read_csv(os.path.join(root, "Expiry.csv")).Dates.astype(str).tolist() if e[:2] == "20")
         self.fut_ohlc = {}                                        # NIFTY near-month future (optional file)
         fpath = os.path.join(root, "NIFTY_FUT_near_1min.csv")
         if os.path.exists(fpath):

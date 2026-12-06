@@ -257,8 +257,9 @@ class LiveContext(Context):
         spot = self.spot()
         if spot is None:
             return
-        atm = int(round(spot / 50) * 50)
-        if getattr(self, "_chain_centre", None) is not None and abs(atm - self._chain_centre) < 500:
+        step = getattr(config, "STRIKE_STEP", 50)
+        atm = int(round(spot / step) * step)
+        if getattr(self, "_chain_centre", None) is not None and abs(atm - self._chain_centre) < getattr(config, "CHAIN_RECENTRE_POINTS", 500):
             return
         if len(getattr(feed, "_subs", {})) > 800:              # Angel WebSocket allows ~1000 tokens per session
             print("[WARNING] [WS] 800+ tokens already subscribed - chain not re-centred (REST quotes fill gaps)")
@@ -266,7 +267,7 @@ class LiveContext(Context):
         self._chain_centre = atm
         toks = []
         for e in self.expiries()[:2]:
-            for k in range(atm - config.CHAIN_WS_RANGE, atm + config.CHAIN_WS_RANGE + 50, 50):
+            for k in range(atm - config.CHAIN_WS_RANGE, atm + config.CHAIN_WS_RANGE + step, step):
                 for opt in ("CE", "PE"):
                     r = self._tok(e, k, opt)
                     if r:

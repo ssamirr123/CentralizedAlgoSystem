@@ -8,6 +8,7 @@ Portfolio risk controls.
 """
 from __future__ import annotations
 
+import json
 import os
 import time
 from datetime import datetime
@@ -62,9 +63,42 @@ def flatten_all(ctx, reason):
         ctx.close_leg(leg, f"EMERGENCY_{reason}")
 
 
+def _publish_day_pnl(ctx, own: float) -> None:
+    """Write this algo's day P&L (realised + open MTM) for peer algos on the same machine (NEP <-> SEP)."""
+    f = getattr(config, "DAY_PNL_FILE", None)
+    if not f:
+        return
+    try:
+        os.makedirs(os.path.dirname(str(f)), exist_ok=True)
+        tmp = f"{f}.tmp"
+        with open(tmp, "w") as fh:
+            json.dump({"algo": config.ALGO_NAME, "day": ctx.today.isoformat(), "pnl": round(own, 2), "ts": time.time()}, fh)
+        os.replace(tmp, f)
+    except Exception as e:
+        _alert_once("pub-day-pnl", f"[WARNING] [RISK] could not write {f}: {e}")
+
+
+def peer_day_pnl(ctx) -> float:
+    """Sum of today's P&L published by peer algos (files listed in PEER_DAY_PNL_FILES, fresh within 5 min)."""
+    tot = 0.0
+    for f in getattr(config, "PEER_DAY_PNL_FILES", None) or []:
+        try:
+            with open(f) as fh:
+                d = json.load(fh)
+            if d.get("day") == ctx.today.isoformat() and time.time() - float(d.get("ts", 0)) < 300:
+                tot += float(d.get("pnl", 0))
+        except FileNotFoundError:
+            continue
+        except Exception as e:
+            _alert_once(f"peer-{f}", f"[WARNING] [RISK] peer day P&L file {f} unreadable: {e}")
+    return tot
+
+
 def after_minute(ctx):
-    day = journal.realised_today(ctx.today) + open_mtm(ctx)
-    ctx.day_pnl = day
+    own = journal.realised_today(ctx.today) + open_mtm(ctx)
+    ctx.day_pnl = own
+    _publish_day_pnl(ctx, own)
+    day = own + peer_day_pnl(ctx)          # daily loss limit is on the COMBINED day P&L of this algo and its peers
     if day <= -abs(config.DAILY_LOSS_LIMIT):
         if config.DAILY_LOSS_ACTION == "FLATTEN":
             _alert_once(f"dl-{ctx.today}", f"[WARNING] [RISK] day P&L {day:,.0f} <= -{config.DAILY_LOSS_LIMIT:,} -> FLATTEN")
