@@ -12,7 +12,12 @@ import time
 
 import config
 
-_subs: dict[str, int] = {}        # token -> exchangeType (1 = NSE cash/index, 2 = NFO)
+_subs: dict[str, int] = {}        # token -> exchangeType (1 = NSE cash/index, 2 = NFO, 3 = BSE cash/index, 4 = BFO)
+
+
+def _ws_types():
+    """(index, option) WebSocket exchange types. NIFTY: (1, 2). SensexEdgePortfolio sets (3, 4) in its config."""
+    return getattr(config, "INDEX_WS_TYPE", 1), getattr(config, "OPT_WS_TYPE", 2)
 _lock = threading.Lock()
 _last_tick = 0.0
 
@@ -141,7 +146,7 @@ def _on_data(wsapp, message):
 
 def _on_open(wsapp):
     print("[WS] socket open - resubscribing", len(_subs) + 1, "tokens")
-    _send_subscribe({config.INDEX_TOKEN: 1, **_subs})
+    _send_subscribe({config.INDEX_TOKEN: _ws_types()[0], **_subs})
 
 
 def _send_subscribe(tokmap: dict[str, int]):
@@ -172,7 +177,9 @@ def connect():
         time.sleep(5)
 
 
-def subscribe(tokens, exchange_type: int = 2):
+def subscribe(tokens, exchange_type: int | None = None):
+    if exchange_type is None:
+        exchange_type = _ws_types()[1]
     new = {}
     with _lock:
         for t in tokens:

@@ -31,7 +31,12 @@ def charges(price: float, qty: int, side: str, d: date) -> float:
     ds = d.isoformat()
     prem = price * qty
     new = ds >= "2024-10-01"
-    ex = prem * (0.0003503 if new else 0.000495)
+    try:
+        import config as _cfg                      # BSE (SENSEX) options use a lower exchange rate than NSE
+        rate = getattr(_cfg, "EXCH_TXN_RATE", None)
+    except Exception:
+        rate = None
+    ex = prem * (rate if (rate is not None and new) else (0.0003503 if new else 0.000495))
     sebi = prem * 1e-6
     stt_rate = 0.0015 if ds >= "2026-04-01" else (0.001 if new else 0.000625)
     stt = prem * stt_rate if side == "SELL" else 0.0
