@@ -79,6 +79,8 @@ STRATEGIES = {
     "btst9":      {"enabled": True, "lots": 2, "tag": "NEP_BTST9", "margin_per_lot": 158000},   # per side (1 leg)
     "st10":       {"enabled": True, "lots": 1, "tag": "NEP_ST10",  "margin_per_lot": 158000},   # 1 short ATM leg
     "stbt":       {"enabled": True, "lots": 1, "tag": "NEP_STBT",  "margin_per_lot": 182000},   # 1 short 200-ITM leg
+    # 09:20 expiry-day ATM straddle, 30% SL per leg (added 6 Dec 2026, paper first) - NIFTY_0DTE_STRADDLE_0920_SL30
+    "straddle0920": {"enabled": True, "lots": 1, "tag": "NEP_STR920", "margin_per_lot": 315000},  # 2 short ATM legs (expiry day)
     # P44 Upsurge option BUYING (added 1 Dec 2026, paper): long options, so "margin" = premium paid (~Rs250 x 65 per lot)
     "upsurge_ce": {"enabled": True, "lots": 3, "tag": "NEP_UPCE", "margin_per_lot": 20000},
     "upsurge_pe": {"enabled": True, "lots": 3, "tag": "NEP_UPPE", "margin_per_lot": 20000},
@@ -97,6 +99,16 @@ STRANGLE60 = {
     "max_premium_diff": 18.0, # skip the day if a leg's best premium is > Rs18 from 60
     "sl_mult": 2.0,           # SL when a 1-min close >= 2 x entry premium
     "disaster_mult": 3.0,     # intrabar safety stop (live only) + resting broker SL
+}
+
+# 09:20 expiry-day ATM straddle (backtest: Obsidian/NIFTY/PODCAST_STRADDLE_STRANGLE_TEST, S2)
+STRADDLE0920 = {
+    "entry_minute": 5,        # 09:20 close: ATM = strike nearest spot, sell CE + PE
+    "exit_minute": 360,       # 15:15 close: time exit
+    "strike_step": 50,
+    "min_premium": 1.0,       # skip the day if a leg is below this (as the backtest)
+    "sl_mult": 1.3,           # SL when a 1-min close >= 1.3 x entry premium (each leg on its own, no trail)
+    "disaster_mult": 2.0,     # intrabar safety stop (live only) + resting broker SL
 }
 
 # OTM4 1-day strangle (backtest P14 OTM4_1day)
@@ -216,6 +228,10 @@ BARS_DIR = RUNTIME_DIR / "bars"          # 1-min NIFTY bars per day (tick-built)
 BARS_FUT_DIR = RUNTIME_DIR / "bars_fut"  # same for the NIFTY near-month future (upsurge_ce)
 CHAIN_WS_RANGE = 2000                      # pre-subscribe CE/PE strikes ATM +/- this on the WebSocket (nearest 2 expiries)
 HALT_FILE = RUNTIME_DIR / "HALTED"       # created by the portfolio stop; delete by hand to resume
+# Shared daily loss limit with SensexEdgePortfolio (same account): each algo publishes its day P&L here and
+# adds the peer's to its own before checking DAILY_LOSS_LIMIT. No peer file = NIFTY-only behaviour (unchanged).
+DAY_PNL_FILE = RUNTIME_DIR / "day_pnl.json"
+PEER_DAY_PNL_FILES = [ALGO_DIR.parent / "SensexEdgePortfolio" / "runtime" / "day_pnl.json"]
 
 # ============================ MONITOR / TELEGRAM ============================
 monitoring_enabled = True
