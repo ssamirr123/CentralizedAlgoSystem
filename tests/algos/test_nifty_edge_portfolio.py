@@ -684,3 +684,49 @@ def test_history_calls_are_paced_and_logged_as_api(nep, monkeypatch, capsys):
     assert orders._retry(denied, "getCandleData", retries=2, delay=2.0, api=True) is None
     out = capsys.readouterr().out
     assert "[API RETRY] getCandleData 1/2" in out and "[API FAILED] getCandleData" in out and "[ORDER" not in out
+
+
+def test_straddle0920_sells_atm_on_expiry_and_stops_each_leg_at_30pct(nep):
+    config = importlib.import_module("config")
+    S = importlib.import_module("strategies.straddle0920").Straddle0920
+    assert "straddle0920" in importlib.import_module("strategies").REGISTRY
+    assert config.STRADDLE0920["sl_mult"] == 1.3 and config.STRADDLE0920["entry_minute"] == 5
+    d = date(2026, 6, 2)
+    chain = {(25000, "CE"): 100.0, (25000, "PE"): 90.0, (25050, "CE"): 75.0, (25050, "PE"): 115.0}
+    ctx = FakeCtx(d, [d], 25020.0, chain)                 # 25020 -> ATM 25000
+    s = S(config.STRADDLE0920, lots=1, tag="T", lot_size=65)
+    for m in range(0, 5):
+        ctx.minute = m
+        s.on_minute(ctx)
+    assert ctx.opened == []                               # nothing before the 09:20 close
+    ctx.minute = 5
+    s.on_minute(ctx)
+    assert {(l.strike, l.opt) for l in ctx.opened} == {(25000, "CE"), (25000, "PE")}
+    assert {l.opt: l.sl for l in ctx.opened} == {"CE": 130.0, "PE": 117.0}
+    ctx.minute = 6
+    s.on_minute(ctx)                                      # same minute logic must not re-enter
+    assert len(ctx.opened) == 2
+    chain[(25000, "CE")] = 129.95                         # just below 1.3x: no stop
+    ctx.minute = 7
+    s.on_minute(ctx)
+    assert ctx.closed == []
+    chain[(25000, "CE")] = 130.0                          # close reaches 1.3x entry
+    ctx.minute = 8
+    s.on_minute(ctx)
+    assert ctx.closed == [("CE", "SL", 8)]
+    ctx.minute = 360
+    s.on_minute(ctx)
+    assert ("PE", "TIME_1515", 360) in ctx.closed
+    assert len(ctx.opened) == 2                           # one trade per day
+
+
+def test_straddle0920_skips_non_expiry_days(nep):
+    config = importlib.import_module("config")
+    S = importlib.import_module("strategies.straddle0920").Straddle0920
+    d = date(2026, 6, 1)
+    ctx = FakeCtx(d, [date(2026, 6, 2)], 25000.0, {(25000, "CE"): 100.0, (25000, "PE"): 100.0})
+    s = S(config.STRADDLE0920, lots=1, tag="T", lot_size=65)
+    for m in range(0, 20):
+        ctx.minute = m
+        s.on_minute(ctx)
+    assert ctx.opened == []
