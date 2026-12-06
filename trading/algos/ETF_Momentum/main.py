@@ -6,7 +6,8 @@ algo; the EventBridge schedule starts it 09:00 and stops it 15:27 IST on
 weekdays). Most of the month it only refreshes marks and sends heartbeats.
 Once the first trading day of a month has closed, it rebalances the paper
 portfolio into the top-6 ETFs by momentum at that day's close -- the same
-rules and prices as the backtest ETF_Momentum_Test_1.py. On the 09:00-15:27
+rules and prices as the backtest. ETF_MOMENTUM_RULES picks the approved rule
+set: v2 (default; risk layer, research E14) or v1 (original rotation). On the 09:00-15:27
 schedule that happens the next morning; on a 24/7 box, the same evening.
 
 PAPER ONLY: no broker is connected and no real order is ever placed.
@@ -30,11 +31,13 @@ if __package__ in {None, ""}:
 import pandas as pd
 
 from trading.algos.ETF_Momentum.config import (
-    ALGO_NAME, UNIVERSE, EtfMomentumConfig, load_strategy_config,
+    ALGO_NAME, RULE_SETS, UNIVERSE, EtfMomentumConfig, load_strategy_config,
 )
 from trading.algos.ETF_Momentum.portfolio import Portfolio
 from trading.common.market_calendar import is_trading_day
-from trading.algos.ETF_Momentum.strategy import is_first_trading_day_of_month, rebalance
+from trading.algos.ETF_Momentum.strategy import (
+    is_first_trading_day_of_month, pledge_actions, rebalance, rebalance_v2,
+)
 from trading.common.config import TradingConfig, load_config
 from trading.common.heartbeat import ControlCenterHeartbeatAgent
 from trading.common.log_shipper import LogShipper
@@ -176,7 +179,8 @@ class EtfMomentumRunner:
         if missing:
             log_event(self._logger, logging.INFO, "SYMBOLS_WITHOUT_DATA", symbols=missing)
 
-        result = rebalance(p, closes, signal_day)
+        rebalance_fn = rebalance_v2 if self._strat.rules == "v2" else rebalance
+        result = rebalance_fn(p, closes, signal_day)
         p.save(self._strat.state_file)
         self._schedule_next_check(now)
 
@@ -186,16 +190,23 @@ class EtfMomentumRunner:
                 event = "SL" if o.reason == "SL" else "EXIT"
                 log_event(self._logger, logging.INFO, event, symbol=o.symbol, qty=o.qty, price=o.price,
                           reason=o.reason, pnl_inr=round(o.pnl_inr or 0.0, 2), mode="PAPER")
-                self._report(report_position, symbol=o.symbol, quantity=0, average_price=0.0)
+                if o.symbol not in p.holdings:      # a v2 Trim leaves the rest of the position open
+                    self._report(report_position, symbol=o.symbol, quantity=0, average_price=0.0)
             else:
                 log_event(self._logger, logging.INFO, "ENTRY", symbol=o.symbol, qty=o.qty, price=o.price,
-                          score=round(o.score or 0.0, 2), mode="PAPER")
+                          reason=o.reason, score=round(o.score or 0.0, 2), mode="PAPER")
             self._report(report_trade, symbol=o.symbol, side=o.side, quantity=o.qty, price=o.price,
                          order_id=order_id)
-        log_event(self._logger, logging.INFO, "REBALANCE_DONE", kind=kind, signal_day=signal_day.isoformat(),
+        log_event(self._logger, logging.INFO, "REBALANCE_DONE", kind=kind, rules=self._strat.rules,
+                  signal_day=signal_day.isoformat(),
                   top=result.top, skipped_below_dma=result.skipped_below_dma,
                   orders=len(result.orders), interest=round(result.interest, 2),
                   value=round(result.value_after, 2), cash=round(p.cash, 2))
+        if result.targets is not None:
+            log_event(self._logger, logging.INFO, "RISK_LAYER", targets=result.targets,
+                      est_vol=result.est_vol, exposure=result.exposure, liquid_park=result.liquid_park)
+            if result.orders:
+                log_event(self._logger, logging.INFO, "PLEDGE_ACTIONS", **pledge_actions(result.orders))
         self._next_price_refresh = now          # push fresh positions/P&L right away
 
     # ── marks between rebalances ─────────────────────────────────────────────
@@ -241,8 +252,12 @@ def main() -> int:
     server_name = config.server_name or get_hostname()
     logger = get_logger(component=ALGO_NAME, server=server_name, algo=ALGO_NAME)
 
-    log_event(logger, logging.INFO, "ALGO_STARTED", pid=get_pid(), mode=strat.mode,
+    log_event(logger, logging.INFO, "ALGO_STARTED", pid=get_pid(), mode=strat.mode, rules=strat.rules,
               close_final_time=strat.close_final_time.isoformat(), state_file=str(strat.state_file))
+    if strat.rules not in RULE_SETS:
+        log_event(logger, logging.ERROR, "ERROR",
+                  message=f"ETF_MOMENTUM_RULES={strat.rules!r} is not one of {RULE_SETS}")
+        return 1
     if strat.mode != "paper":
         log_event(logger, logging.ERROR, "ERROR",
                   message=f"ETF_MOMENTUM_MODE={strat.mode!r} is not supported; only 'paper' is implemented")

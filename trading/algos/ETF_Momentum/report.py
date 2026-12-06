@@ -49,13 +49,14 @@ def holdings_rows(led: dict) -> list[dict]:
 
 
 def summary(led: dict) -> dict:
-    hs = led.get("holdings", {}).values(); ct = led.get("closed_trades", [])
+    hs = led.get("holdings", {}).values(); allt = led.get("closed_trades", [])
+    ct = [t for t in allt if t.get("exit_reason") != "Trim"]        # v2 partial sells counted separately
     hv = sum(h["qty"] * h["last_price"] for h in hs); total = led["cash"] + hv
-    realised = sum(t["pnl_inr"] for t in ct); unreal = sum(h["qty"] * (h["last_price"] - h["entry_price"]) for h in hs)
+    realised = sum(t["pnl_inr"] for t in allt); unreal = sum(h["qty"] * (h["last_price"] - h["entry_price"]) for h in hs)
     return dict(initial_capital=led["initial_capital"], total_value=round(total), cash=round(led["cash"]),
                 holdings_value=round(hv), return_pct=round((total / led["initial_capital"] - 1) * 100, 2),
                 realised=round(realised), unrealised=round(unreal), positions=len(led.get("holdings", {})), slots=N_HOLD,
-                closed_trades=len(ct), win_pct=round(sum(t["pnl_inr"] > 0 for t in ct) / len(ct) * 100, 1) if ct else None,
+                closed_trades=len(ct), trims=len(allt) - len(ct), win_pct=round(sum(t["pnl_inr"] > 0 for t in ct) / len(ct) * 100, 1) if ct else None,
                 last_rebalance=led.get("last_rebalance"))
 
 

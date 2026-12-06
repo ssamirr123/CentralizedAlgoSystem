@@ -105,6 +105,43 @@ class Portfolio:
         self.next_trade_id += 1
         return trade
 
+    def add(self, symbol: str, qty: int, price: float) -> None:
+        """Top up an existing holding (v2 re-weighting); entry price becomes the average."""
+        h = self.holdings[symbol]
+        cost = qty * price
+        if qty <= 0 or cost > self.cash + 1e-6:
+            raise ValueError(f"cannot add {qty} {symbol} @ {price}: cash {self.cash:.2f}")
+        self.cash -= cost
+        h.entry_price = (h.entry_price * h.qty + cost) / (h.qty + qty)
+        h.qty += qty
+        h.last_price = price
+
+    def trim(self, symbol: str, qty: int, price: float, as_of: date, reason: str) -> dict:
+        """Sell part of a holding (v2 re-weighting). Selling it all is a normal sell()."""
+        h = self.holdings[symbol]
+        if qty >= h.qty:
+            return self.sell(symbol, price, as_of, reason)
+        if qty <= 0:
+            raise ValueError(f"cannot trim {qty} {symbol}")
+        proceeds = qty * price
+        cost = qty * h.entry_price
+        self.cash += proceeds
+        h.qty -= qty
+        h.last_price = price
+        trade = {
+            "trade_id": self.next_trade_id, "symbol": symbol, "category": h.category,
+            "entry_date": h.entry_date, "exit_date": as_of.isoformat(),
+            "entry_price": h.entry_price, "exit_price": price, "qty": qty,
+            "cost": cost, "proceeds": proceeds, "pnl_inr": proceeds - cost,
+            "pnl_pct": (price / h.entry_price - 1) * 100,
+            "hold_days": (as_of - date.fromisoformat(h.entry_date)).days,
+            "peak_price": h.peak, "exit_reason": reason,
+            "momentum_score_at_entry": h.score_at_entry,
+        }
+        self.closed_trades.append(trade)
+        self.next_trade_id += 1
+        return trade
+
     # ── persistence ──────────────────────────────────────────────────────────
     def to_dict(self) -> dict:
         d = asdict(self)
