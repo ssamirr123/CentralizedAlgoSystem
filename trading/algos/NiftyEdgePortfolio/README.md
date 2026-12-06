@@ -100,7 +100,7 @@ Credentials come from the environment / `trading/.env` (`ANGELONE_CLIENT_ID`, `A
 - Risk: `DAILY_LOSS_LIMIT` ₹25k (blocks new entries), `PORTFOLIO_DD_STOP` ₹1.4L (flatten + `runtime/HALTED`;
   delete the file by hand to resume).
 
-**Sizing (27 Nov 2026): strangle60 ×2, otm4_1day ×1, btst9 ×2, st10 ×1, stbt ×1 on ₹20L.** Real margin is ~₹1.58L per naked short leg per lot (2-lot expiry strangle = ₹6.3L). Worst-case peak ~₹19.2L on Tuesday (both BTST9 sides open), usually ~₹16L; the live margin check skips an entry that does not fit.
+**Sizing (6 Dec 2026): strangle60 ×1, straddle0920 ×1, otm4_1day ×1, btst9 ×2, st10 ×1, stbt ×1 on ₹20L** (expiry-day margin split between the strangle and the straddle; was strangle60 ×2 from 27 Nov). Real margin is ~₹1.58L per naked short leg per lot (2-lot expiry strangle = ₹6.3L). Worst-case peak ~₹19.8L on Tuesday (strangle60 + straddle0920 + otm4 + both BTST9 sides + st10 + stbt + upsurge), usually ~₹16.6L; the live margin check skips an entry that does not fit.
 
 ## Market data (WebSocket first)
 - **NIFTY 1-min bars** are built from WebSocket index ticks (`feed.index_bars`); N-min bars are aggregated from them. Saved every minute to `runtime/bars/YYYY-MM-DD.json` and reloaded after a restart.

@@ -68,13 +68,14 @@ CHAIN_HALF_WIDTH = 2000      # subscribe strikes ATM +/- this for chain scans
 
 # ============================ STRATEGIES ============================
 # Live plan (27 Nov 2026): P30 sizing strangle60 x2, otm4 x1, btst9 x2, st10 x1, stbt x1 on Rs20L.
+# 6 Dec 2026: Tuesday split strangle60 x1 + straddle0920 x1 (same Rs6.3L margin; backtest max DD -Rs23.6k vs -Rs45.3k for strangle60 x2).
 # Real margin is ~Rs1.58L per naked short leg per lot (user: 2-lot expiry strangle = Rs6.3L).
 # margin_per_lot = margin for ONE entry call of that strategy (per lot): strangle60 / otm4 enter 2 legs at once,
 # btst9 enters one side at a time, st10 / stbt one leg. Worst case all open (Tuesday) ~Rs19.2L, usually ~Rs16L;
 # the live margin check (broker available margin) skips an entry if it does not fit.
 # Rollout: strangle60 first, then otm4_1day + btst9, then st10 - flip "enabled" one at a time.
 STRATEGIES = {
-    "strangle60": {"enabled": True, "lots": 2, "tag": "NEP_S60",   "margin_per_lot": 315000},   # 2 short legs (expiry day)
+    "strangle60": {"enabled": True, "lots": 1, "tag": "NEP_S60",   "margin_per_lot": 315000},   # 2 short legs (expiry day); 1 lot from 6 Dec 2026 (other lot moved to straddle0920)
     "otm4_1day":  {"enabled": True, "lots": 1, "tag": "NEP_OTM4",  "margin_per_lot": 315000},   # 2 short legs
     "btst9":      {"enabled": True, "lots": 2, "tag": "NEP_BTST9", "margin_per_lot": 158000},   # per side (1 leg)
     "st10":       {"enabled": True, "lots": 1, "tag": "NEP_ST10",  "margin_per_lot": 158000},   # 1 short ATM leg
