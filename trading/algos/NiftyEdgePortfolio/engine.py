@@ -121,6 +121,7 @@ def run():
             break
         if is_stop_requested(config.ALGO_NAME):
             print("[STARTUP] STRATEGY STOPPED - stop requested by the control centre - stopping (open legs are kept and resumed on restart)")
+            _print_pnl_report(ctx)                     # the day's P&L report is written on every stop, not only at 15:31
             break
 
         mi = minute_index(now)

@@ -245,16 +245,18 @@ strategy watchdog units must be torn down (or `STOP_ALGO` must also
 16:00.
 
 
-## Late-close algos (Nov 2026): NiftyEdgePortfolio
+## Late-close algos (Nov 2026): NiftyEdgePortfolio, SensexEdgePortfolio
 
 NiftyEdgePortfolio holds positions overnight and must see the 15:25-15:29
 candles (overnight stop checks, BTST 9 entries, ST10's last 10-min bar). It
 ends its own day at 15:31 and keeps positions in runtime/state.json - a stop
-never squares it off. So:
+never squares it off. SensexEdgePortfolio runs the same engine (SENSEX BTST 150 holds
+overnight) and must be excluded too - otherwise the 15:27 stop ends its day early and its
+15:31 day-end P&L report is never written (Dec 2026). So:
 
 ```
-15:27 IST  stop_all_algos  {"exclude_algos": ["NiftyEdgePortfolio"]}   <- target-stop-algos.json
-15:30 IST  stop_all_algos  {"exclude_algos": ["NiftyEdgePortfolio"]}   <- target-stop-algos.json
+15:27 IST  stop_all_algos  {"exclude_algos": ["NiftyEdgePortfolio", "SensexEdgePortfolio"]}   <- target-stop-algos.json
+15:30 IST  stop_all_algos  {"exclude_algos": ["NiftyEdgePortfolio", "SensexEdgePortfolio"]}   <- target-stop-algos.json
 15:33 IST  stop_all_algos  (no exclusions; safety net)                 <- target-stop-algos-late.json
 16:00 IST  stop_ec2
 ```
