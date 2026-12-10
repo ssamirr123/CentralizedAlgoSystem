@@ -19,7 +19,8 @@ import pytest
 ALGOS = Path(__file__).resolve().parents[2] / "trading" / "algos"
 SEP, NEP = ALGOS / "SensexEdgePortfolio", ALGOS / "NiftyEdgePortfolio"
 _MODS = ("config", "context", "feed", "instruments", "engine", "live_context", "monitor", "connectapi", "log_setup",
-         "strategies", "state", "broker", "risk", "replay", "_paths", "nep_config", "nep_strategy_base")
+         "strategies", "state", "broker", "risk", "replay", "_paths", "nep_config", "nep_strategy_base",
+         "nep_btst_option_buy")
 
 
 def _purge():
@@ -59,7 +60,7 @@ def test_sensex_instrument_and_inherited_order_settings(sep):
     feed = importlib.import_module("feed")
     assert feed._ws_types() == (3, 4)
     engine = importlib.import_module("engine")
-    assert [(s.name, s.qty) for s in engine.build_strategies()] == [("strangle100_dte1", 20)]
+    assert [(s.name, s.qty) for s in engine.build_strategies()] == [("strangle100_dte1", 20), ("btst150", 20)]
 
 
 def test_bse_charges_use_the_bse_exchange_rate(sep):
@@ -176,3 +177,80 @@ def test_daily_loss_limit_counts_the_peer_algo(sep, tmp_path, monkeypatch):
     ctx.block_new = False
     guard.after_minute(ctx)
     assert ctx.block_new is False
+
+
+# ---------------------------------------------------------------- btst150 (P64)
+class BtstCtx(FakeCtx):
+    def entry_expiry(self):
+        return self._exp if self._exp > self.today else self._exp2
+
+    def __init__(self, *a, exp2=None, **k):
+        super().__init__(*a, **k)
+        self._exp2 = exp2
+
+
+def _btst_chain():
+    c = {(84000 + 100 * i, "CE"): max(1.0, 400 - 25 * i) for i in range(-10, 40)}     # 150 at +1000
+    c.update({(84000 - 100 * i, "PE"): max(1.0, 380 - 23 * i) for i in range(-10, 40)})  # 150 at -1000
+    return c
+
+
+def test_btst150_arms_nearest_150_buys_on_plus50_close_and_exits_next_day_0925(sep):
+    config = importlib.import_module("config")
+    S = importlib.import_module("strategies").REGISTRY["btst150"]
+    s = S(config.BTST150, lots=1, tag="T", lot_size=20)
+    ctx = BtstCtx(date(2026, 12, 8), date(2026, 12, 10), 84010.0, _btst_chain())
+    _run(s, ctx, range(0, 6))
+    armed = ctx.st["btst150"]["armed"]
+    assert (armed["CE"]["strike"], armed["CE"]["p0"], armed["CE"]["trigger"]) == (85000, 150.0, 225.0)
+    assert armed["PE"]["strike"] == 83000 and armed["PE"]["p0"] == 150.0
+    ctx._chain[(85000, "CE")] = 224.0                       # below +50%: no entry
+    _run(s, ctx, [6])
+    assert ctx.opened == []
+    ctx._chain[(85000, "CE")] = 226.0                       # close above +50% -> BUY
+    _run(s, ctx, [7])
+    (leg,) = ctx.opened
+    assert (leg.side, leg.opt, leg.strike, leg.sl) == ("BUY", "CE", 85000, 113.0)
+    assert leg.disaster_sl == pytest.approx(226 * 0.35)
+    ctx._chain[(85000, "CE")] = 120.0
+    _run(s, ctx, [8, 300, 374])                             # above the stop: held overnight
+    ctx._chain[(85000, "CE")] = 300.0                       # one entry per side per day
+    _run(s, ctx, [100])
+    assert len(ctx.opened) == 1 and ctx.closed == []
+    ctx.today = date(2026, 12, 9)
+    _run(s, ctx, [0, 8])
+    assert ctx.closed == []
+    _run(s, ctx, [9])
+    assert ctx.closed == [("CE", "NEXT_DAY_0925", 9)]
+
+
+def test_btst150_stop_on_close_skips_out_of_band_and_uses_next_expiry_on_expiry_day(sep):
+    config = importlib.import_module("config")
+    S = importlib.import_module("strategies").REGISTRY["btst150"]
+    s = S(config.BTST150, lots=1, tag="T", lot_size=20)
+    chain = {(84500, "CE"): 200.0, (84600, "CE"): 190.0, (83500, "PE"): 150.0}       # CE nearest 150 is 190: out of band
+    ctx = BtstCtx(date(2026, 12, 10), date(2026, 12, 10), 84000.0, chain, exp2=date(2026, 12, 17))
+    _run(s, ctx, range(0, 6))
+    armed = ctx.st["btst150"]["armed"]
+    assert list(armed) == ["PE"] and armed["PE"]["expiry"] == "2026-12-17"            # expiry day -> next weekly
+    ctx._chain[(83500, "PE")] = 230.0
+    _run(s, ctx, [6])
+    (leg,) = ctx.opened
+    assert leg.expiry == "2026-12-17"
+    ctx._chain[(83500, "PE")] = 114.0                       # close <= 0.5 x 230 -> stop
+    _run(s, ctx, [7])
+    assert ctx.closed == [("PE", "SL", 7)]
+    ctx._chain[(83500, "PE")] = 400.0                       # no re-entry after the stop
+    _run(s, ctx, [8, 9, 10])
+    assert len(ctx.opened) == 1
+
+
+def test_btst150_no_entry_after_1525(sep):
+    config = importlib.import_module("config")
+    S = importlib.import_module("strategies").REGISTRY["btst150"]
+    s = S(config.BTST150, lots=1, tag="T", lot_size=20)
+    ctx = BtstCtx(date(2026, 12, 8), date(2026, 12, 10), 84010.0, _btst_chain())
+    _run(s, ctx, range(0, 6))
+    ctx._chain[(85000, "CE")] = 300.0
+    _run(s, ctx, [371, 374])
+    assert ctx.opened == []

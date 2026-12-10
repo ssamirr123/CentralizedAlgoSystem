@@ -16,6 +16,7 @@ independent plug-in with its own on/off switch, lots, order tag, state and P&L.
 | `stbt` | Daily "Sell Today Buy Tomorrow". Range = spot 09:15–11:14. First 1-min close beyond it (11:15–15:15): UP → sell PE ATM+200, DOWN → sell CE ATM−200 (next weekly on expiry day). SL: spot 0.5% against, on 1-min high/low, overnight included. Exit next session 09:35. Added 26 Nov 2026 — paper first. | 1 |
 | `upsurge_ce` | Option **buying** (P44, Upsurge masterclass). NIFTY near-month **futures** 3-min bars: close > Supertrend(10,3), RSI(14) > 75, close > pivot R1, close > upper Bollinger(20, 3.5), Williams %R > −10 → BUY nearest-expiry CE with premium nearest ₹250. Exit: bar close < Supertrend, 15% stop on 1-min option closes trailed 15/15, or 15:15. Intraday. Added 1 Dec 2026 — paper first. | 3 |
 | `upsurge_pe` | Option **buying** (P44). NIFTY **spot** 3-min bars from the 09:20 bar: close < lower Bollinger(20, 3), RSI < 25, close < S1, ADX(14) < 30, close < Supertrend(10,4) → BUY PE nearest ₹250. Exit: bar close > Supertrend, 20% stop, or 15:15. Added 1 Dec 2026 — paper first. | 3 |
+| `nifty_btst_option_buy` | NIFTY_BTST_Option_Buy - option **buying**, overnight (P63, Sanket / Sahi podcast). Every session (nearest weekly; next weekly on expiry day). 09:20 close: arm the CE and the PE whose premium is nearest ₹62.5, only if within ₹50–75. BUY a side when its 1-min close ≥ 1.5× the 09:20 premium (09:21–15:25, once per side per day). Stop: 1-min close ≤ 0.5× entry, overnight included. Exit next session 09:24 close (= 09:25 open). No target. Backtest Feb 2019 → Dec 2026 ₹5.38L/lot, MDD −₹52.6k, every year positive but fading (2025 +₹6k). Shared code with SEP `btst150`. Added 9 Dec 2026 — paper first. | 1 |
 
 ## SensexEdgePortfolio
 SENSEX strategies run as a separate process (`../SensexEdgePortfolio`) on this engine. The daily loss limit counts both algos: each writes `runtime/day_pnl.json` and reads the other's (`DAY_PNL_FILE` / `PEER_DAY_PNL_FILES` in config.py).
@@ -35,7 +36,7 @@ risk/guard.py      daily loss limit, portfolio drawdown stop + HALT file, margin
                    disaster stops, broker-SL fill detection, manual-trade guard
 state/store.py     multi-day JSON state (overnight legs + indicator state survive restarts)
 state/journal.py   closed trades with charges -> runtime/journal.csv; equity peak for the drawdown stop
-strategies/        strangle60.py  straddle0920.py  otm4_1day.py  btst9.py  st10.py  stbt.py  upsurge.py  (+ base.py)
+strategies/        strangle60.py  straddle0920.py  otm4_1day.py  btst9.py  st10.py  stbt.py  upsurge.py  btst_option_buy.py  (+ base.py)
 indicators.py      Supertrend / RSI / Bollinger / Williams %R / ADX (batch = backtest; Runner = incremental, same values)
 replay/            replay.py (runs the live strategy code on your 1-min CSVs) + compare_backtest.py
 ```
@@ -61,6 +62,7 @@ then `python -m replay.compare_backtest --replay replay/replay_trades.csv --rese
 | stbt | 69 / 69 trades Jan–Apr 2024 (same strikes and entry times; SL exits 1 min later in replay) |
 | straddle0920 | 604 / 612 legs 2021 → 23 Nov 2026 (same strikes and entry prices, same SL/15:15 exit for every matched leg); the 4 missing expiries (2021-12-02, 2022-09-01, 2022-12-01, 2026-10-13) are gaps in the replay spot file |
 | upsurge_ce + upsurge_pe | 186 / 186 trades 2021 → Nov 2026 (same dates, times, strikes and entry prices; the 80 SL exits fill 1 min later in replay, ~0.5 pt/trade). Replay needs `NIFTY_FUT_near_1min.csv` in the data folder for upsurge_ce. |
+| nifty_btst_option_buy | Live code vs the P63 backtest, Feb 2019 → 1 Dec 2026 (`NIFTY_DTE_EDGE_RESEARCH/code/p63_replay_compare.py`, same costs): 1,304 of 1,397 trades on the same day/side (1,302 same strike); replay ₹4.84L (t 2.96, MDD −₹57.0k) vs backtest ₹5.38L (t 3.26, MDD −₹52.6k). Entries on 1-min closes ~1.9% higher; the 93 backtest-only first-touch trades (high touched +50%, close never did) netted −₹1.92L. By year 2019–26: 65k / 1.00L / 80k / 1.07L / 54k / 66k / −2k / 14k. 2019–20 needs Expiry.csv and the near-month future extended back (see nep_v4_make_fut_2019.py). |
 
 Every difference traced so far is a limitation of the research panels, where the live
 code follows the rule correctly: strikes outside the panel's ±500 window, the next
@@ -97,10 +99,10 @@ Credentials come from the environment / `trading/.env` (`ANGELONE_CLIENT_ID`, `A
 - Margin per lot in `STRATEGIES[...]["margin_per_lot"]` with Angel One's margin calculator.
 - One DRY_RUN day end to end: entries at 09:20:0x, exits at 15:15:0x, `runtime/journal.csv` rows,
   Telegram alerts, restart mid-day resumes open legs without duplicate orders.
-- Risk: `DAILY_LOSS_LIMIT` ₹25k (blocks new entries), `PORTFOLIO_DD_STOP` ₹1.4L (flatten + `runtime/HALTED`;
+- Risk: `DAILY_LOSS_LIMIT` ₹25k (blocks new entries), `PORTFOLIO_DD_STOP` ₹1.7L (was ₹1.4L; raised 9 Dec 2026 with nifty_btst_option_buy) (flatten + `runtime/HALTED`;
   delete the file by hand to resume).
 
-**Sizing (6 Dec 2026): strangle60 ×1, straddle0920 ×1, otm4_1day ×1, btst9 ×2, st10 ×1, stbt ×1 on ₹20L** (expiry-day margin split between the strangle and the straddle; was strangle60 ×2 from 27 Nov). Real margin is ~₹1.58L per naked short leg per lot (2-lot expiry strangle = ₹6.3L). Worst-case peak ~₹19.8L on Tuesday (strangle60 + straddle0920 + otm4 + both BTST9 sides + st10 + stbt + upsurge), usually ~₹16.6L; the live margin check skips an entry that does not fit.
+**Sizing (6 Dec 2026): strangle60 ×1, straddle0920 ×1, otm4_1day ×1, btst9 ×2, st10 ×1, stbt ×1 on ₹20L** (expiry-day margin split between the strangle and the straddle; was strangle60 ×2 from 27 Nov). Real margin is ~₹1.58L per naked short leg per lot (2-lot expiry strangle = ₹6.3L). Worst-case peak ~₹19.8L on Tuesday (strangle60 + straddle0920 + otm4 + both BTST9 sides + st10 + stbt + upsurge), usually ~₹16.6L; the live margin check skips an entry that does not fit. `nifty_btst_option_buy` (9 Dec 2026) adds only premium, ~₹6k per side (both sides ~₹12k).
 
 ## Market data (WebSocket first)
 - **NIFTY 1-min bars** are built from WebSocket index ticks (`feed.index_bars`); N-min bars are aggregated from them. Saved every minute to `runtime/bars/YYYY-MM-DD.json` and reloaded after a restart.

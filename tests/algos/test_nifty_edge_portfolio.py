@@ -17,7 +17,7 @@ import pytest
 
 ALGO = Path(__file__).resolve().parents[2] / "trading" / "algos" / "NiftyEdgePortfolio"
 _MODS = ("config", "context", "feed", "instruments", "engine", "live_context", "monitor", "connectapi", "log_setup",
-         "strategies", "state", "broker", "risk", "replay")
+         "strategies", "state", "broker", "risk", "replay", "nep_btst_option_buy")
 
 
 def _purge():
@@ -730,3 +730,71 @@ def test_straddle0920_skips_non_expiry_days(nep):
         ctx.minute = m
         s.on_minute(ctx)
     assert ctx.opened == []
+
+
+# ---------------------------------------------------------------- nifty_btst_option_buy (P63)
+class BtstFakeCtx(FakeCtx):
+    def entry_expiry(self):                          # same rule as Context.entry_expiry
+        ex = self._exp
+        return ex[1] if ex[0] == self.today and len(ex) > 1 else ex[0]
+
+
+def _btst_chain():
+    c = {(26000 + 50 * i, "CE"): max(0.5, 160 - 12 * i) for i in range(-6, 40)}       # 64 at +400
+    c.update({(26000 - 50 * i, "PE"): max(0.5, 150 - 11 * i) for i in range(-6, 40)})  # 62 at -400
+    return c
+
+
+def _run(s, ctx, minutes):
+    for m in minutes:
+        ctx.minute = m
+        s.on_minute(ctx)
+
+
+def test_nifty_btst_option_buy_is_enabled_in_paper_and_registered(nep):
+    config = importlib.import_module("config")
+    engine = importlib.import_module("engine")
+    assert config.DRY_RUN is True
+    assert ("nifty_btst_option_buy", 65) in [(s.name, s.qty) for s in engine.build_strategies()]
+    p = config.NIFTY_BTST_OPTION_BUY
+    assert (p["target_premium"], p["min_premium"], p["max_premium"], p["trigger_mult"], p["sl_mult"]) == (62.5, 50.0, 75.0, 1.5, 0.5)
+
+
+def test_nifty_btst_option_buy_arms_62_5_buys_plus50_and_exits_next_0925(nep):
+    config = importlib.import_module("config")
+    S = importlib.import_module("strategies").REGISTRY["nifty_btst_option_buy"]
+    s = S(config.NIFTY_BTST_OPTION_BUY, lots=1, tag="T", lot_size=65)
+    ctx = BtstFakeCtx(date(2026, 12, 7), [date(2026, 12, 8), date(2026, 12, 15)], 26010.0, _btst_chain())
+    _run(s, ctx, range(0, 6))
+    armed = ctx.st["nifty_btst_option_buy"]["armed"]
+    assert (armed["CE"]["strike"], armed["CE"]["p0"], armed["CE"]["trigger"]) == (26400, 64.0, 96.0)
+    assert (armed["PE"]["strike"], armed["PE"]["p0"]) == (25600, 62.0)
+    assert armed["CE"]["expiry"] == "2026-12-08"
+    ctx._chain[(25600, "PE")] = 93.5                         # PE close >= 1.5 x 62 = 93 -> BUY
+    _run(s, ctx, [6])
+    (leg,) = ctx.opened
+    assert (leg.side, leg.opt, leg.strike, leg.sl) == ("BUY", "PE", 25600, 46.75)
+    ctx._chain[(25600, "PE")] = 50.0
+    _run(s, ctx, [200, 374])
+    assert ctx.closed == []                                   # held overnight
+    ctx.today = date(2026, 12, 8)                             # expiry day: exits 09:24 close
+    _run(s, ctx, [0, 8, 9])
+    assert ctx.closed == [("PE", "NEXT_DAY_0925", 9)]
+
+
+def test_nifty_btst_option_buy_skips_out_of_band_and_stops_on_close(nep):
+    config = importlib.import_module("config")
+    S = importlib.import_module("strategies").REGISTRY["nifty_btst_option_buy"]
+    s = S(config.NIFTY_BTST_OPTION_BUY, lots=1, tag="T", lot_size=65)
+    chain = {(26300, "CE"): 80.0, (26350, "CE"): 78.0, (25700, "PE"): 60.0}         # CE nearest 62.5 is 78: out of band
+    ctx = BtstFakeCtx(date(2026, 12, 8), [date(2026, 12, 8), date(2026, 12, 15)], 26000.0, chain)
+    _run(s, ctx, range(0, 6))
+    armed = ctx.st["nifty_btst_option_buy"]["armed"]
+    assert list(armed) == ["PE"] and armed["PE"]["expiry"] == "2026-12-15"            # expiry day -> next weekly
+    ctx._chain[(25700, "PE")] = 91.0
+    _run(s, ctx, [30])
+    ctx._chain[(25700, "PE")] = 45.5                          # close <= 0.5 x 91 -> stop, no re-entry
+    _run(s, ctx, [31])
+    ctx._chain[(25700, "PE")] = 120.0
+    _run(s, ctx, [32, 33])
+    assert ctx.closed == [("PE", "SL", 31)] and len(ctx.opened) == 1

@@ -85,11 +85,32 @@ STRATEGIES = {
     # P44 Upsurge option BUYING (added 1 Dec 2026, paper): long options, so "margin" = premium paid (~Rs250 x 65 per lot)
     "upsurge_ce": {"enabled": True, "lots": 3, "tag": "NEP_UPCE", "margin_per_lot": 20000},
     "upsurge_pe": {"enabled": True, "lots": 3, "tag": "NEP_UPPE", "margin_per_lot": 20000},
+    # P63 NIFTY_BTST_Option_Buy (added 9 Dec 2026, paper first): Sanket's BTST rules, Rs62.5 options.
+    # Long options: "margin" = premium for one side (~Rs62.5 x 1.5 x 65 = Rs6.1k) with room; CE and PE can both be held.
+    "nifty_btst_option_buy": {"enabled": True, "lots": 1, "tag": "NEP_BTSTOB", "margin_per_lot": 10000},
 }
 
 # Minute index m: 0 = 09:15 candle ... 374 = 15:29 candle.
 # "Act at minute m" = decided on the CLOSE of candle m; the live order goes out
 # ~1 s after that candle closes. All stops are checked on 1-min CLOSES (as tested).
+
+# P63 NIFTY_BTST_Option_Buy - overnight option BUYING (Sanket's BTST rules). Every session; nearest weekly
+# expiry, the next one on expiry day. Decided on 1-min closes (backtest: first touch) - see strategies/btst_option_buy.py.
+# Backtest Feb 2019 - Dec 2026, 1 lot: +Rs5.38L, 1,397 trades, win 42%, MDD -Rs52.6k, every year positive, but
+# fading (2023-26 +Rs1.54L, 2025 +Rs6k). The SENSEX version (SEP btst150) is the same trade (weekly corr 0.77).
+NIFTY_BTST_OPTION_BUY = {
+    "select_minute": 5,           # 09:20 close: pick CE and PE nearest Rs62.5
+    "target_premium": 62.5,
+    "min_premium": 50.0,          # arm a side only if its nearest premium is within Rs50-75
+    "max_premium": 75.0,
+    "strike_width": 2000,         # search OTM side ATM .. ATM +/- 2000 (= CHAIN_HALF_WIDTH)
+    "itm_width": 300,             # and up to 300 points the other side of ATM
+    "trigger_mult": 1.5,          # buy when a 1-min close >= 1.5 x the 09:20 premium (once per side per day)
+    "last_entry_minute": 370,     # 15:25 close (backtest 15:29) so the market order fills before the close
+    "sl_mult": 0.5,               # stop: 1-min close <= 0.5 x entry, overnight included
+    "disaster_mult": 0.35,        # intrabar safety stop + resting broker SELL SL (protects overnight if the process dies)
+    "exit_minute": 9,             # next session 09:24 close (= 09:25 open)
+}
 
 # Rs60 expiry-day strangle (backtest P10, exit 15:15)
 STRANGLE60 = {
@@ -202,7 +223,8 @@ PAPER_SLIPPAGE = 0.5           # DRY_RUN fill = LTP -/+ this (backtest assumptio
 CAPITAL = 2_000_000
 DAILY_LOSS_LIMIT = 25_000      # day P&L <= -this -> DAILY_LOSS_ACTION
 DAILY_LOSS_ACTION = "BLOCK_NEW"  # "BLOCK_NEW" (keep open legs, no new entries) | "FLATTEN"
-PORTFOLIO_DD_STOP = 140_000    # drawdown from equity peak (Monte Carlo 95%) -> flatten + HALT
+PORTFOLIO_DD_STOP = 170_000    # drawdown from equity peak -> flatten + HALT. Was 140k (Monte Carlo 95%); raised 9 Dec 2026
+                               # with nifty_btst_option_buy: MC95 of NEP+BTST daily P&L is ~21% deeper than NEP alone (2.41L vs 1.99L)
 MARGIN_CHECK = True
 MARGIN_BUFFER = 1.10           # need available margin >= estimate x this
 RECONCILE_INTERVAL = 60        # seconds between broker reconciliation runs
