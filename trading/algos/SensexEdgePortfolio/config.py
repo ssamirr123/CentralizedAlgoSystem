@@ -49,6 +49,9 @@ EXCH_TXN_RATE = 0.000325     # BSE options exchange transaction charge (NSE: 0.0
 STRATEGIES = {
     "strangle100_dte1": {"enabled": True,  "lots": 1, "tag": "SEP_S100", "margin_per_lot": 315000},
     "straddle_dte1":    {"enabled": False, "lots": 1, "tag": "SEP_STR",  "margin_per_lot": 315000},
+    # P64 (9 Dec 2026): paper only. Narrow research fail (t 1.83 on 3.3 years) - paper-trade ~3 months first.
+    # margin_per_lot = premium for one side (~Rs150 x 1.5 x 20 = Rs4.5k) with room; CE and PE can both be held.
+    "btst150":          {"enabled": True,  "lots": 1, "tag": "SEP_BT150", "margin_per_lot": 10000},
 }
 
 # Minute index m: 0 = 09:15 candle ... 374 = 15:29 candle (as NEP).
@@ -72,11 +75,28 @@ STRADDLE_DTE1 = {
     "strike_width": 0, "need_both_legs": True, "sl_mult": 2.0, "disaster_mult": 3.0, "exit_minute": 360,
 }
 
+# P64: overnight option BUYING (Sanket's BTST rules, Rs150 premium). Every session; nearest weekly
+# expiry, the next one on expiry day. Decided on 1-min closes (backtest: first touch) - see the plug-in docstring.
+BTST150 = {
+    "select_minute": 5,           # 09:20 close: pick CE and PE nearest Rs150
+    "target_premium": 150.0,
+    "min_premium": 120.0,         # arm a side only if its nearest premium is within Rs120-180
+    "max_premium": 180.0,
+    "strike_width": 5000,         # search OTM side ATM .. ATM +/- 5000
+    "itm_width": 1000,            # and up to 1000 points the other side of ATM
+    "trigger_mult": 1.5,          # buy when a 1-min close >= 1.5 x the 09:20 premium (once per side per day)
+    "last_entry_minute": 370,     # 15:25 close (backtest 15:29) so the market order fills before the close
+    "sl_mult": 0.5,               # stop: 1-min close <= 0.5 x entry, overnight included
+    "disaster_mult": 0.35,        # intrabar safety stop + resting broker SELL SL (protects overnight if the process dies)
+    "exit_minute": 9,             # next session 09:24 close (= 09:25 open)
+}
+
 # ============================ RISK ============================
 CAPITAL = 400_000
 DAILY_LOSS_LIMIT = 25_000         # on the COMBINED day P&L of SEP + NEP (same account; see PEER_DAY_PNL_FILES)
 DAILY_LOSS_ACTION = "BLOCK_NEW"
-PORTFOLIO_DD_STOP = 16_000        # SEP drawdown from its equity peak (1.5x P60-B's backtest MDD) -> flatten + HALT
+PORTFOLIO_DD_STOP = 70_000        # SEP drawdown from its equity peak -> flatten + HALT. 1.5 x (P60-B MDD 10.8k + P64 BTST MDD 36.4k)
+                                  # (was 16k with the strangle alone; BTST150's normal losing runs would have tripped it)
 MANUAL_GUARD = dict(_nep.MANUAL_GUARD, auto_exit=False)   # only SENSEX options are judged (instruments are SENSEX-only)
 HISTORY_BACKFILL_DAYS = 0         # no indicator strategies yet
 HISTORY_BACKFILL_FUT_DAYS = 0

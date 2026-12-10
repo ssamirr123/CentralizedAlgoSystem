@@ -12,17 +12,23 @@ live and `SEP_LIVE` does not switch NEP live.
 |---|---|---|---|
 | `strangle100_dte1` | Session before the SENSEX weekly expiry. 13:14 close: ATM = spot rounded to 100. 13:15 close: CE ≥ ATM and PE ≤ ATM (within ±5000) with premium nearest ₹100 among strikes that traded recently; skip if a leg is > 30% off. Sell both. SL per leg: 1-min close ≥ 1.5× entry, overnight included. Exit expiry day 15:15. | 1 | **paper** |
 | `straddle_dte1` | Same timing, ATM CE + ATM PE, SL 2× per leg. | 1 | disabled until `strangle100_dte1` has held up live |
+| `btst150` | Every session (nearest weekly; next weekly on expiry day). 09:20 close: arm the CE and the PE whose premium is nearest ₹150, only if within ₹120–180. BUY a side when its 1-min close ≥ 1.5× the 09:20 premium (09:21–15:25, once per side per day). Stop: 1-min close ≤ 0.5× entry, overnight included. Exit next session 09:24 close (= 09:25 open). No target. | 1 | **paper** (P64 narrow fail - paper ~3 months) |
 
 Research: `Obsidian/SENSEX/SENSEX_RESEARCH` REGISTRY **P60** (168-rule grid; pick E1_1315_100_SL1.5 =
 ₹1.14L/lot Aug 2023–Dec 2026, MDD −₹10.8k, 81% winning expiries; fresh Aug–Dec 2026 +₹6.4k) and **P61**
 (no hedge/stop variant beat the plain rules on return/drawdown). Daily correlation with NEP ≈ −0.05.
+`btst150`: `Obsidian/NIFTY/NIFTY_DTE_EDGE_RESEARCH` REGISTRY **P64** (Sanket's NIFTY BTST rules, P63, moved to SENSEX at ₹150):
++₹1.79L/lot Aug 2023–Dec 2026, 603 trades, win 38%, MDD −₹36.4k, every year positive, but t 1.83 (needed 2) on 3.3 years;
+holding overnight is the edge (same entries closed 15:20: +₹26k). Weekly correlation with NIFTY's P63 version 0.77.
 
 ## Risk
 - `DAILY_LOSS_LIMIT` ₹25k applies to the **combined** day P&L of SEP + NEP. Each algo writes
   `runtime/day_pnl.json` every minute and adds its peer's (fresh, same-day) file before checking the limit.
   Both algos must run on the same machine for this to work (else each checks only itself).
-- `PORTFOLIO_DD_STOP` ₹16k (1.5× the backtest drawdown): SEP flattens and writes `runtime/HALTED`.
-- Resting broker SL at 2.25× entry protects the overnight legs if the process dies.
+- `PORTFOLIO_DD_STOP` ₹70k = 1.5 × (strangle MDD ₹10.8k + btst150 MDD ₹36.4k): SEP flattens and writes `runtime/HALTED`
+  (was ₹16k with the strangle alone; a normal btst150 losing run would have halted SEP).
+- Resting broker SL at 2.25× entry protects the overnight short legs if the process dies; `btst150` longs get a resting
+  SELL SL at 0.35× entry (plus the same level as an intrabar disaster stop).
 - Manual-trade guard judges SENSEX options only (instruments are SENSEX-only); `auto_exit` off.
 
 ## Go-live checklist
@@ -41,12 +47,22 @@ Research: `Obsidian/SENSEX/SENSEX_RESEARCH` REGISTRY **P60** (168-rule grid; pic
 
 Replay also trades 22 Nov 2024, which the backtest skipped (expiry-day option file missing).
 
+`btst150` (`--strategies btst150 --from 2023-08-01 --full-history`, compared by `p64_replay_compare.py`, same costs):
+
+| | Trades | Net | t | Max DD | By year 2023 / 24 / 25 / 26 |
+|---|---|---|---|---|---|
+| P64 backtest (first touch, fill at the level, last entry 15:29) | 603 | ₹1.79L | 1.83 | −₹36.4k | 42k / 34k / 59k / 44k |
+| Live-code replay (1-min closes, last entry 15:25) | 550 | ₹1.61L | 1.67 | −₹38.2k | 49k / 41k / 45k / 26k |
+
+535 trades on the same day/side (522 same strike); replay entries ~2.3% higher (decided on the close). The 68
+backtest-only trades (high touched +50%, close never did) net −₹1.04L, so skipping them mostly offsets the later fills.
+
 ## Files
 ```
 config.py          SENSEX overrides on top of NEP's config (inherits orders/retries/Telegram/schedule)
 _paths.py          import order: SEP config + strategies, then NEP modules
 main.py            entry point (NEP's startup contract, SEP logs in ./logs)
-strategies/        dte1_short.py (strangle100_dte1, straddle_dte1), base.py (re-exports NEP's Strategy)
+strategies/        dte1_short.py (strangle100_dte1, straddle_dte1), btst150.py (btst150), base.py (re-exports NEP's Strategy)
 tools/replay.py    NEP's replay engine with SEP's config
 pnl.py             strategy-wise P&L from runtime/journal.csv
 ```

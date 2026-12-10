@@ -6,6 +6,7 @@ from strategies.btst9 import Btst9
 from strategies.st10 import St10
 from strategies.stbt import Stbt
 from strategies.upsurge import UpsurgeCE, UpsurgePE
+from strategies.btst_option_buy import NiftyBtstOptionBuy
 
 REGISTRY = {
     "strangle60": Strangle60,
@@ -16,4 +17,5 @@ REGISTRY = {
     "stbt": Stbt,
     "upsurge_ce": UpsurgeCE,
     "upsurge_pe": UpsurgePE,
+    "nifty_btst_option_buy": NiftyBtstOptionBuy,
 }
