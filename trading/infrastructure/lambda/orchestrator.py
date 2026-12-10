@@ -595,7 +595,7 @@ def _action_all_algos_command(action: str, event: dict) -> dict:
 
     # Optional "exclude_algos": [names] -- e.g. the 15:27 square-off stop skips
     # algos that hold positions overnight and end their own day later
-    # (NiftyEdgePortfolio stops itself at 15:31); a later bulk stop with no
+    # (NiftyEdgePortfolio / SensexEdgePortfolio stop themselves at 15:31); a later bulk stop with no
     # exclusions is the safety net for them.
     exclude = {str(n) for n in (event.get("exclude_algos") or [])}
     if exclude:
