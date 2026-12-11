@@ -69,14 +69,15 @@ def summary(frm: str | None = None, to: str | None = None) -> dict:
 
 
 def format_summary(summ: dict, title: str) -> str:
-    lines = [title, f"  {'strategy':<12}{'trades':>7}{'win%':>7}{'gross':>12}{'charges':>10}{'net':>12}"]
+    w = max([12] + [len(n) + 2 for n in summ])            # name column fits the longest strategy name
+    lines = [title, f"  {'strategy':<{w}}{'trades':>7}{'win%':>7}{'gross':>12}{'charges':>10}{'net':>12}"]
     tot = {"trades": 0, "wins": 0, "gross": 0.0, "charges": 0.0, "net": 0.0}
     for name in sorted(summ):
         s = summ[name]
         for k in tot:
             tot[k] += s[k]
-        lines.append(f"  {name:<12}{s['trades']:>7}{(100 * s['wins'] / s['trades'] if s['trades'] else 0):>6.0f}%"
+        lines.append(f"  {name:<{w}}{s['trades']:>7}{(100 * s['wins'] / s['trades'] if s['trades'] else 0):>6.0f}%"
                      f"{s['gross']:>12,.0f}{s['charges']:>10,.0f}{s['net']:>12,.0f}")
-    lines.append(f"  {'TOTAL':<12}{tot['trades']:>7}{(100 * tot['wins'] / tot['trades'] if tot['trades'] else 0):>6.0f}%"
+    lines.append(f"  {'TOTAL':<{w}}{tot['trades']:>7}{(100 * tot['wins'] / tot['trades'] if tot['trades'] else 0):>6.0f}%"
                  f"{tot['gross']:>12,.0f}{tot['charges']:>10,.0f}{tot['net']:>12,.0f}")
     return "\n".join(lines)
