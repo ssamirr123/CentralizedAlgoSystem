@@ -17,7 +17,9 @@ _SERVER = os.environ.get("SERVER_NAME")
 _URL = os.environ.get("API_BASE_URL")
 _KEY = os.environ.get("CONTROL_API_KEY")
 _agent = None
-day_pnl = 0.0
+day_pnl = 0.0          # live: realised today + open MTM (heartbeat)
+realised = 0.0         # realised today after charges (daily P&L history)
+trades = 0
 
 
 def start():
@@ -37,7 +39,7 @@ def _loop():
     while _agent is not None:
         try:
             _agent.update_metrics(status="RUNNING", pnl=round(day_pnl, 2), trading_mode="PAPER" if config.DRY_RUN else "LIVE", running_lots=config.LOTS)
-            if report_daily_pnl: report_daily_pnl(_URL, _KEY, _NAME, _SERVER, pnl=round(day_pnl, 2), trade_count=0)
+            if report_daily_pnl: report_daily_pnl(_URL, _KEY, _NAME, _SERVER, pnl=round(realised, 2), trade_count=trades)
         except Exception as e:
             print(f"[MONITOR] report ignored error: {e}")
         time.sleep(60)
@@ -48,6 +50,7 @@ def stop(status="STOPPED"):
     if _agent is None: return
     try:
         _agent.update_metrics(status=status, pnl=round(day_pnl, 2), trading_mode="PAPER" if config.DRY_RUN else "LIVE", running_lots=config.LOTS)
+        if report_daily_pnl: report_daily_pnl(_URL, _KEY, _NAME, _SERVER, pnl=round(realised, 2), trade_count=trades)
         _agent.stop()
     except Exception as e:
         print(f"[MONITOR] stop ignored error: {e}")

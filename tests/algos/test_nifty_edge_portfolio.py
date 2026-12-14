@@ -17,7 +17,7 @@ import pytest
 
 ALGO = Path(__file__).resolve().parents[2] / "trading" / "algos" / "NiftyEdgePortfolio"
 _MODS = ("config", "context", "feed", "instruments", "engine", "live_context", "monitor", "connectapi", "log_setup",
-         "strategies", "state", "broker", "risk", "replay", "nep_btst_option_buy")
+         "strategies", "state", "broker", "risk", "replay", "nep_btst_option_buy", "backfill_daily_pnl")
 
 
 def _purge():
@@ -798,3 +798,46 @@ def test_nifty_btst_option_buy_skips_out_of_band_and_stops_on_close(nep):
     ctx._chain[(25700, "PE")] = 120.0
     _run(s, ctx, [32, 33])
     assert ctx.closed == [("PE", "SL", 31)] and len(ctx.opened) == 1
+
+
+# ---------------------------------------------------------------- daily P&L history = realised only
+def _write_journal(journal, path, rows):
+    import csv
+    with open(path, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=journal.FIELDS)
+        w.writeheader()
+        for s, dt, n in rows:
+            w.writerow(dict(strategy=s, exit_dt=dt, gross_rs=n + 50, charges_rs=50, net_rs=n))
+
+
+def test_daily_pnl_history_gets_realised_not_open_mtm(nep, monkeypatch, tmp_path):
+    config = importlib.import_module("config")
+    monkeypatch.setattr(config, "JOURNAL_FILE", tmp_path / "journal.csv")
+    journal = importlib.import_module("state.journal")
+    _write_journal(journal, config.JOURNAL_FILE, [("st10", "2026-12-11 10:00:00", 9000.0),
+                                                  ("stbt", "2026-12-11 15:20:00", 8516.0),
+                                                  ("btst9", "2026-12-10 09:20:00", -300.0)])
+    monitor = importlib.import_module("monitor")
+
+    class Ctx:  # realised 17,516 + open overnight MTM 17,452 = the 34,968 the dashboard showed
+        today = date(2026, 12, 11)
+        day_pnl = 34968.0
+    monitor.attach(Ctx())
+    sent = []
+    monkeypatch.setattr(monitor, "report_daily_pnl", lambda *a, **k: sent.append(k))
+    monitor._report_day()
+    assert sent == [{"pnl": 17516.0, "trade_count": 2}]
+    assert monitor._metrics() == 34968.0          # the live heartbeat still shows realised + open MTM
+    assert journal.trades_today(date(2026, 12, 12)) == 0
+
+
+def test_backfill_daily_pnl_plans_realised_per_exit_date(nep, tmp_path):
+    journal = importlib.import_module("state.journal")
+    p = tmp_path / "journal.csv"
+    _write_journal(journal, p, [("st10", "2026-12-11 10:00:00", 9000.0), ("stbt", "2026-12-11 15:20:00", 8516.0),
+                                ("btst9", "2026-12-14 09:20:00", -300.0), ("old", "2026-11-01 09:20:00", 1.0)])
+    bf = importlib.import_module("backfill_daily_pnl")
+    assert bf.plan(str(p), "2026-12-11", "2026-12-14", False) == [("2026-12-11", 17516.0, 2), ("2026-12-14", -300.0, 1)]
+    z = bf.plan(str(p), "2026-12-10", "2026-12-14", True)
+    assert ("2026-12-10", 0.0, 0) in z and not any(d in ("2026-12-12", "2026-12-13") for d, _, _ in z)
+    assert bf.main(["--journal", str(p), "--from", "2026-12-11"]) == 0   # dry run, no network

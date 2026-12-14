@@ -48,6 +48,14 @@ def realised_today(today: date) -> float:
     return tot
 
 
+def trades_today(today: date) -> int:
+    """Closed legs with exit date = today (what the control centre's daily trade count shows)."""
+    if not os.path.exists(config.JOURNAL_FILE):
+        return 0
+    with open(config.JOURNAL_FILE) as fh:
+        return sum(1 for r in csv.DictReader(fh) if r["exit_dt"][:10] == today.isoformat())
+
+
 def summary(frm: str | None = None, to: str | None = None) -> dict:
     """Strategy-wise realised P&L from journal.csv for exit dates frm..to (YYYY-MM-DD, inclusive; None = open-ended)."""
     out = {}

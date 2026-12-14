@@ -153,7 +153,9 @@ def main():
             eow_done = True
         lp = feed.last_price()
         mtm = ((lp - core.pos["entry"]) * core.pos["dir"] * config.MULT * config.LOTS) if (core.pos and lp) else 0.0
-        monitor.day_pnl = journal.summary(date.today().isoformat(), date.today().isoformat())["net"] + mtm
+        today_s = journal.summary(date.today().isoformat(), date.today().isoformat())
+        monitor.realised, monitor.trades = today_s["net"], today_s["trades"]
+        monitor.day_pnl = today_s["net"] + mtm
         save_state(core, sym, last_bar)
         if (now.hour, now.minute) >= config.SESSION_END:
             print("[STARTUP] STRATEGY STOPPED - after the MCX close, stopping for the day"); report(); break
