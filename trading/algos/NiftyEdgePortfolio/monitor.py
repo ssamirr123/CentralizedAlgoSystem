@@ -6,6 +6,7 @@ never affect trading.
 import os
 import threading
 import time
+from datetime import date
 
 import config
 
@@ -51,19 +52,40 @@ def attach(ctx):
 
 
 def _metrics():
+    """Live day P&L for the heartbeat: realised today + open MTM (what the dashboard shows while running)."""
     pnl = getattr(_ctx, "day_pnl", 0.0) if _ctx else 0.0
     return round(float(pnl), 2)
+
+
+def _realised():
+    """(realised P&L after charges, closed legs) for today, from journal.csv. This is what goes into the
+    daily P&L history: an overnight leg's open MTM must not be booked on the day it was opened and again
+    on the day it is closed."""
+    try:
+        from state import journal
+        today = getattr(_ctx, "today", None) or date.today()
+        return round(float(journal.realised_today(today)), 2), int(journal.trades_today(today))
+    except Exception as e:
+        print(f"[MONITOR] realised P&L read failed (ignored): {e}")
+        return None, 0
 
 
 def _loop():
     while _agent is not None:
         try:
             _agent.update_metrics(status="RUNNING", pnl=_metrics(), trading_mode="PAPER" if config.DRY_RUN else "LIVE", running_lots=_lots())
-            if report_daily_pnl:
-                report_daily_pnl(_URL, _KEY, _NAME, _SERVER, pnl=_metrics(), trade_count=0)
+            _report_day()
         except Exception as e:
             print(f"[MONITOR] report ignored error: {e}")
         time.sleep(60)
+
+
+def _report_day():
+    if not report_daily_pnl:
+        return
+    pnl, n = _realised()
+    if pnl is not None:
+        report_daily_pnl(_URL, _KEY, _NAME, _SERVER, pnl=pnl, trade_count=n)
 
 
 def stop(status="STOPPED", ctx=None):
@@ -74,6 +96,7 @@ def stop(status="STOPPED", ctx=None):
         return
     try:
         _agent.update_metrics(status=status, pnl=_metrics(), trading_mode="PAPER" if config.DRY_RUN else "LIVE", running_lots=_lots())
+        _report_day()   # final realised figure for the day (legs closed at 15:15-15:29 included)
         _agent.stop()
     except Exception as e:
         print(f"[MONITOR] stop ignored error: {e}")

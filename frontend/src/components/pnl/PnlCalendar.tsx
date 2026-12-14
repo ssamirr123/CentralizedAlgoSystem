@@ -261,7 +261,7 @@ export function PnlCalendar({
           <div className={`pnl-summary-value ${loading ? "" : pnlSign(total)}`} data-testid="pnl-realized">
             {loading ? "Loading…" : formatINR(total)}
           </div>
-          <div className="pnl-summary-sub">Before charges, includes open positions</div>
+          <div className="pnl-summary-sub">As each algo reports it (NEP / SEP / Gold: realised after charges, no open positions)</div>
         </div>
         <div>
           <div className="pnl-summary-label">Total Charges</div>
