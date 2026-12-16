@@ -89,7 +89,7 @@ class EtfMomentumRunner:
             return
         p = self.portfolio
         summary = f"{len(p.holdings)} ETFs | value {p.total_value():,.0f} | cash {p.cash:,.0f}"
-        self._cc.update_metrics(status=status, pnl=round(p.day_pnl(), 2), position=summary,
+        self._cc.update_metrics(status=status, pnl=round(p.unrealised_total(), 2), position=summary,
                                 trading_mode="PAPER", running_lots=len(p.holdings))
 
     # ── main-loop tick ───────────────────────────────────────────────────────
@@ -240,7 +240,7 @@ class EtfMomentumRunner:
         for h in p.holdings.values():
             self._report(report_position, symbol=h.symbol, quantity=h.qty, average_price=h.entry_price,
                          last_price=h.last_price, pnl=round(h.unrealised_pnl, 2))
-        self._report(report_daily_pnl, pnl=round(p.day_pnl(), 2), trade_count=self._trades_on(now.date()))
+        self._report(report_daily_pnl, pnl=round(p.realised_on(now.date().isoformat()), 2), trade_count=self._trades_on(now.date()))
 
     def on_stop(self) -> None:
         self.portfolio.save(self._strat.state_file)

@@ -242,3 +242,15 @@ def test_report_holdings_stop_levels_and_orders(tmp_path, capsys):
     assert any(o.startswith("SELL ITBEES") for o in orders) and any(o.startswith("BUY  NIFTYBEES") for o in orders)
     assert report.main(["--file", str(f), "--csv", str(tmp_path / "out")]) == 0
     assert (tmp_path / "out" / "holdings.csv").exists() and "GOLDBEES" in capsys.readouterr().out
+
+
+def test_dashboard_split_unrealised_live_vs_realised_day():
+    """Live P&L (heartbeat) = open holdings vs entry; Day P&L (daily history) = positions closed that day."""
+    p = Portfolio(initial_capital=100000.0, cash=100000.0)
+    d0, d1 = date(2026, 12, 1), date(2026, 12, 16)
+    p.buy("NIFTYBEES", "Equity", 100, 250.0, d0, 1.0)
+    p.buy("GOLDBEES", "Gold", 200, 60.0, d0, 1.0)
+    p.holdings["NIFTYBEES"].last_price = 260.0              # +1,000 open
+    p.sell("GOLDBEES", 63.0, d1, "EXIT")                   # +600 booked on 16 Dec
+    assert p.unrealised_total() == pytest.approx(1000.0)
+    assert p.realised_on(d1.isoformat()) == pytest.approx(600.0) and p.realised_on("2026-12-15") == 0.0

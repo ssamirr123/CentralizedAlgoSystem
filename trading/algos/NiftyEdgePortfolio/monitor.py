@@ -52,9 +52,10 @@ def attach(ctx):
 
 
 def _metrics():
-    """Live day P&L for the heartbeat: realised today + open MTM (what the dashboard shows while running)."""
-    pnl = getattr(_ctx, "day_pnl", 0.0) if _ctx else 0.0
-    return round(float(pnl), 2)
+    """Heartbeat P&L = the dashboard's Live P&L: UNREALISED P&L of the open positions only (Dec 2026).
+    Realised P&L goes to the daily P&L history (_realised / Day P&L column)."""
+    pnl = getattr(_ctx, "open_mtm", 0.0) if _ctx else 0.0
+    return round(float(pnl or 0.0), 2)
 
 
 def _realised():
