@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from alerts.telegram import alert_service
 from trading.core.config import load_settings
@@ -772,22 +772,30 @@ def list_algos(
         .subquery()
     )
 
+    # live P&L = the pnl carried by that latest heartbeat (realised today + open MTM, as each
+    # strategy reports it); the Day P&L column stays the realised daily figure (POST /api/pnl).
+    hb = aliased(models.Heartbeat)
     rows = (
-        db.query(models.Algo, latest_hb.c.last_heartbeat)
-        .join(models.Server)
+        db.query(models.Algo, latest_hb.c.last_heartbeat, hb.pnl)
+        .select_from(models.Algo)
+        .join(models.Server, models.Algo.server_id == models.Server.id)
         .outerjoin(latest_hb, latest_hb.c.algo_id == models.Algo.id)
+        .outerjoin(hb, (hb.algo_id == models.Algo.id) & (hb.timestamp == latest_hb.c.last_heartbeat))
         .order_by(models.Server.name, models.Algo.name)
         .all()
     )
-    return [
-        AlgoListEntry(
+    out: dict[int, AlgoListEntry] = {}
+    for algo, last_heartbeat, live_pnl in rows:
+        if algo.id in out:          # two heartbeats with the same timestamp: keep the first
+            continue
+        out[algo.id] = AlgoListEntry(
             algo_id=algo.name, server_id=algo.server.name, status=algo.status,
             enabled=algo.enabled, script_path=algo.script_path, updated_at=algo.updated_at,
             last_heartbeat=last_heartbeat,
             trading_mode=algo.trading_mode, running_lots=algo.running_lots,
+            live_pnl=float(live_pnl) if live_pnl is not None else None,
         )
-        for algo, last_heartbeat in rows
-    ]
+    return list(out.values())
 
 
 @router.post("/heartbeat", response_model=HeartbeatAck)

@@ -99,3 +99,20 @@ def test_heartbeat_trading_mode_and_lots(client, server, auth):
 
     r = client.post("/api/heartbeat", json={**base, "trading_mode": "paperish"}, headers=auth)
     assert r.status_code == 422
+
+
+def test_algo_list_carries_live_pnl_from_latest_heartbeat(client, server, auth):
+    """Dashboard 'Live P&L' = pnl of the latest heartbeat (realised + open MTM), separate from the realised Day P&L."""
+    from datetime import datetime, timedelta, timezone
+    client.post("/api/algos", json={"algo_id": "example_strategy", "server_id": "ec2-1"}, headers=auth)
+    base = {"algo_id": "example_strategy", "server_id": "ec2-1", "status": "RUNNING"}
+
+    def listed():
+        return next(a for a in client.get("/api/algos", headers=auth).json() if a["algo_id"] == "example_strategy")
+
+    assert listed()["live_pnl"] is None
+    t0 = datetime.now(timezone.utc) - timedelta(minutes=2)
+    client.post("/api/heartbeat", json={**base, "pnl": 1250.5, "timestamp": t0.isoformat()}, headers=auth)
+    client.post("/api/heartbeat", json={**base, "pnl": -480.25, "timestamp": (t0 + timedelta(minutes=1)).isoformat()}, headers=auth)
+    assert listed()["live_pnl"] == -480.25
+    assert len([a for a in client.get("/api/algos", headers=auth).json() if a["algo_id"] == "example_strategy"]) == 1

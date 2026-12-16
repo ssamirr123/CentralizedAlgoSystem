@@ -84,6 +84,7 @@ export interface AlgoListEntry {
   last_heartbeat: string | null;
   trading_mode?: "LIVE" | "PAPER" | null;
   running_lots?: number | null;
+  live_pnl?: number | null; // latest heartbeat: realised today + open MTM
 }
 
 export interface AlgoStatusResponse {

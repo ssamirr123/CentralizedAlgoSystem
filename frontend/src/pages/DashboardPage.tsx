@@ -63,20 +63,23 @@ export function DashboardPage() {
                 <th>Status</th>
                 <th>Mode</th>
                 <th className="num">Running lots</th>
-                <th className="num">Day P&L</th>
+                <th className="num" title="Latest heartbeat: realised today + open positions (paper or live)">Live P&L</th>
+                <th className="num" title="Realised today, after charges (closed trades only)">Day P&L</th>
                 <th>Last heartbeat</th>
               </tr>
             </thead>
             <tbody>
               {algoList.length === 0 && (
                 <tr>
-                  <td colSpan={7} style={{ color: "var(--text-dim)" }}>
+                  <td colSpan={8} style={{ color: "var(--text-dim)" }}>
                     None registered. <Link to="/strategies">Strategies</Link>
                   </td>
                 </tr>
               )}
               {algoList.map((a) => {
                 const dayPnl = pnlMap[`${a.algo_id}|${a.server_id}`] ?? null;
+                // live P&L only means something while the strategy is heartbeating
+                const livePnl = a.live_pnl != null && !isStale(a.last_heartbeat) ? a.live_pnl : null;
                 return (
                   <tr key={`${a.algo_id}|${a.server_id}`}>
                     <td>{a.algo_id}</td>
@@ -92,6 +95,7 @@ export function DashboardPage() {
                       )}
                     </td>
                     <td className="num">{a.running_lots ?? "—"}</td>
+                    <td className={`num ${pnlSign(livePnl)}`}>{livePnl == null ? "—" : formatINR(livePnl)}</td>
                     <td className={`num ${pnlSign(dayPnl)}`}>{dayPnl == null ? "—" : formatINR(dayPnl)}</td>
                     <td className={isStale(a.last_heartbeat) ? "neg" : ""}>{relativeAge(a.last_heartbeat)}</td>
                   </tr>
