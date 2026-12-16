@@ -111,6 +111,19 @@ def test_force_window_end_and_pending_cancel(gold):
     assert [e["type"] for e in ev] == ["CANCEL"] and core.pend is None
 
 
+def test_restored_pending_fills_on_next_bar_after_restart(gold):
+    """16 Dec 2026: a pending entry saved by an earlier process kept that process's bar index (frm ~16,360);
+    after a restart the warm-up rebuilt i to ~16,000, so i > frm blocked the fill for ~6 hours."""
+    core = _core(warmup_bars=0)
+    core.i = 16000                                               # as after a fresh 16,000-bar warm-up
+    core.restore(dict(dir=-1, level=124120.0, R=1100.0, frm=16360), None)
+    assert core.pend["frm"] == 16000 and core.pos is None
+    ev = core.on_bar(datetime(2026, 12, 16, 16, 5), 124200, 124210, 124100, 124110)   # low touches 124120
+    assert [e["type"] for e in ev] == ["ENTRY"] and core.pos["entry"] == 124120.0 and core.pos["dir"] == -1
+    core2 = _core(warmup_bars=0); core2.restore(None, None)
+    assert core2.pend is None and core2.pos is None
+
+
 def test_no_trading_outside_window_and_during_warmup(gold):
     core = _core(warmup_bars=0, ws=540, we=1410)
     core.pend = dict(dir=1, level=100000.0, R=500.0, frm=-1)
