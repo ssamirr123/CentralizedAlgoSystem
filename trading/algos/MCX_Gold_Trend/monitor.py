@@ -17,7 +17,7 @@ _SERVER = os.environ.get("SERVER_NAME")
 _URL = os.environ.get("API_BASE_URL")
 _KEY = os.environ.get("CONTROL_API_KEY")
 _agent = None
-day_pnl = 0.0          # live: realised today + open MTM (heartbeat)
+day_pnl = 0.0          # live: open position's unrealised P&L (heartbeat / dashboard Live P&L)
 realised = 0.0         # realised today after charges (daily P&L history)
 trades = 0
 

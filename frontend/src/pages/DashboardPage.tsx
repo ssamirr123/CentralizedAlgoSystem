@@ -63,8 +63,8 @@ export function DashboardPage() {
                 <th>Status</th>
                 <th>Mode</th>
                 <th className="num">Running lots</th>
-                <th className="num" title="Latest heartbeat: realised today + open positions (paper or live)">Live P&L</th>
-                <th className="num" title="Realised today, after charges (closed trades only)">Day P&L</th>
+                <th className="num" title="Unrealised P&L of the open positions right now (paper or live)">Live P&L (open)</th>
+                <th className="num" title="Realised today, after charges (closed trades only)">Day P&L (booked)</th>
                 <th>Last heartbeat</th>
               </tr>
             </thead>

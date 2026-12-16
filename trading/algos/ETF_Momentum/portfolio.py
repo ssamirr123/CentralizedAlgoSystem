@@ -60,6 +60,14 @@ class Portfolio:
     def total_value(self) -> float:
         return self.cash + self.holdings_value()
 
+    def unrealised_total(self) -> float:
+        """Open holdings vs their entry price (dashboard Live P&L)."""
+        return sum(h.unrealised_pnl for h in self.holdings.values())
+
+    def realised_on(self, iso_day: str) -> float:
+        """P&L of positions closed (fully or a v2 trim) on that day (dashboard Day P&L)."""
+        return sum(float(t.get("pnl_inr") or 0.0) for t in self.closed_trades if t.get("exit_date") == iso_day)
+
     def day_pnl(self) -> float:
         return sum(h.qty * (h.last_price - h.prev_close) for h in self.holdings.values())
 

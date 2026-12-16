@@ -822,12 +822,13 @@ def test_daily_pnl_history_gets_realised_not_open_mtm(nep, monkeypatch, tmp_path
     class Ctx:  # realised 17,516 + open overnight MTM 17,452 = the 34,968 the dashboard showed
         today = date(2026, 12, 11)
         day_pnl = 34968.0
+        open_mtm = 17452.0
     monitor.attach(Ctx())
     sent = []
     monkeypatch.setattr(monitor, "report_daily_pnl", lambda *a, **k: sent.append(k))
     monitor._report_day()
     assert sent == [{"pnl": 17516.0, "trade_count": 2}]
-    assert monitor._metrics() == 34968.0          # the live heartbeat still shows realised + open MTM
+    assert monitor._metrics() == 17452.0          # the live heartbeat (Live P&L) shows open positions only
     assert journal.trades_today(date(2026, 12, 12)) == 0
 
 

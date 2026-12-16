@@ -95,8 +95,10 @@ def peer_day_pnl(ctx) -> float:
 
 
 def after_minute(ctx):
-    own = journal.realised_today(ctx.today) + open_mtm(ctx)
-    ctx.day_pnl = own
+    mtm = open_mtm(ctx)
+    own = journal.realised_today(ctx.today) + mtm
+    ctx.day_pnl = own                       # risk guard: realised today + open MTM
+    ctx.open_mtm = mtm                      # dashboard Live P&L: open positions only (unrealised)
     _publish_day_pnl(ctx, own)
     day = own + peer_day_pnl(ctx)          # daily loss limit is on the COMBINED day P&L of this algo and its peers
     if day <= -abs(config.DAILY_LOSS_LIMIT):

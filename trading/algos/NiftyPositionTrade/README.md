@@ -24,8 +24,8 @@ others differ by 1–5 days through tiny daily-Supertrend differences or Muhurat
 - **Paper only.** `NPT_LIVE=true` is **refused at start-up** — live orders (4 legs, buys first) are not built yet; build
   them only after P83 passes and a paper period.
 - Started by the 09:00 schedule; does nothing until **15:20**, then decides once, prints `[DECISION]`, any
-  `[ENTRY]` / `[EXIT]`, the `[REPORT]` table, and stops (before the 15:27 stop-all). Heartbeat P&L = realised today
-  + the open condor's MTM (updated every 15 min while running).
+  `[ENTRY]` / `[EXIT]`, the `[REPORT]` table, and stops (before the 15:27 stop-all). Dashboard Live P&L = the open
+  condor's unrealised P&L (updated every 15 min while running); Day P&L = realised after charges.
 - Paper fills: last price ± 0.5% (the backtest's slippage) + NSE option charges → `runtime/journal.csv`.
 - The open condor and the wait/arm state live in `runtime/state.json` (survives restarts and the nightly server stop).
   If the algo misses a day, a weekly flip is still detected next time (last weekly colour is saved); a condor that

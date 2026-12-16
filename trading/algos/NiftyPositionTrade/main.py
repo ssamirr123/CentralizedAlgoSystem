@@ -228,11 +228,11 @@ def main():
         if core.pos and time.time() - last_mtm > 900:
             m = mtm(core); last_mtm = time.time()
             s = journal.summary(date.today().isoformat(), date.today().isoformat())
-            monitor.realised, monitor.trades, monitor.day_pnl = s["net"], s["trades"], s["net"] + m
+            monitor.realised, monitor.trades, monitor.day_pnl = s["net"], s["trades"], m
             print(f"[MTM] open condor {m:+,.0f} Rs")
         elif not core.pos:
             s = journal.summary(date.today().isoformat(), date.today().isoformat())
-            monitor.realised, monitor.trades, monitor.day_pnl = s["net"], s["trades"], s["net"]
+            monitor.realised, monitor.trades, monitor.day_pnl = s["net"], s["trades"], 0.0
         if core.last_day == date.today().isoformat() or (now.hour, now.minute) >= config.SESSION_END:
             print("[STARTUP] STRATEGY STOPPED - today's decision is done"); report(); break
         if is_stop_requested(config.ALGO_NAME):
