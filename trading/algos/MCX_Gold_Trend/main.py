@@ -139,8 +139,9 @@ def main():
           f"ATR {core.atr if core.atr is None else round(core.atr, 1)}" + ("" if core.nh > config.WARMUP_BARS else " - NOT enough history yet: signals start later"))
     st = load_state()
     if st.get("day") == date.today().isoformat() and st.get("contract") == sym:
-        core.pend, core.pos = st.get("pend"), st.get("pos")
+        core.restore(st.get("pend"), st.get("pos"))
         if core.pos: print(f"[STATE] resumed open position {core.pos}")
+        if core.pend: print(f"[STATE] resumed pending {'LONG' if core.pend['dir'] == 1 else 'SHORT'} entry at {core.pend['level']:.0f}, R {core.pend['R']:.0f}")
     ts_prev = last_bar; eow_done = False
     while not config.kill_switch:
         now = datetime.now()

@@ -1,5 +1,5 @@
 {
   "Arn": "arn:aws:scheduler:::aws-sdk:ec2:stopInstances",
-  "RoleArn": "arn:aws:iam::471112713822:role/TradingBackendPowerSchedulerRole",
+  "RoleArn": "arn:aws:iam::471112713822:role/TradingSchedulerRole",
   "Input": "{\"InstanceIds\":[\"i-0f344752a1ca2811b\"]}"
 }

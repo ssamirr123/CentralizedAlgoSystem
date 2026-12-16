@@ -149,6 +149,14 @@ class GoldTrendCore:
         if self.last_c is not None: self.last_c += gap
         if self.pend is not None: self.pend = None
 
+    def restore(self, pend, pos):
+        """Resume today's pending entry / open position after a restart (from runtime/state.json).
+        The pending order's 'frm' bar index belongs to the previous process; the warm-up has just rebuilt
+        self.i from a fresh history window, so an old 'frm' can be far ahead of self.i and would block the
+        fill for hours (16 Dec 2026: ~360 bars). Re-anchor it so the order can fill from the next live bar."""
+        self.pos = pos
+        self.pend = dict(pend, frm=self.i) if pend else None
+
     # ---------------- persistence ----------------
     _KEYS = ("hkey", "h", "nh", "prev_c", "ru", "rd", "atr", "rsi", "hour_done", "i", "last_c", "last_tod", "pend", "pos")
 
