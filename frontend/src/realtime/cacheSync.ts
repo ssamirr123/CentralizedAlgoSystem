@@ -28,6 +28,7 @@ export function applyEventToCache(qc: QueryClient, ev: MonitoringEvent): void {
         last_heartbeat: d.timestamp ?? new Date().toISOString(),
         ...(d.trading_mode ? { trading_mode: d.trading_mode } : {}),
         ...(d.running_lots != null ? { running_lots: d.running_lots } : {}),
+        ...(d.pnl != null ? { live_pnl: d.pnl } : {}),
       });
       break;
     }

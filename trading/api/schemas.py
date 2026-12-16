@@ -107,6 +107,7 @@ class AlgoListEntry(BaseModel):
     last_heartbeat: datetime | None = None
     trading_mode: str | None = None  # LIVE / PAPER, as last reported by the strategy
     running_lots: int | None = None
+    live_pnl: float | None = None  # P&L in the latest heartbeat: realised today + open MTM (paper or live)
 
 
 class AlgoIn(BaseModel):
