@@ -4,6 +4,9 @@ Live LTP feed (Angel One SmartWebSocketV2), adapted from DoubleStraddelAlgo.
 - Keeps a set of subscribed tokens and re-subscribes ALL of them after every
   reconnect (each reconnect builds a fresh socket with an empty subscription list).
 - get_ltp() falls back to REST; snapshot() batches REST quotes 50 at a time.
+- Stale guard (Dec 2026): Angel's socket drops several times a day. If no tick has arrived for
+  WS_STALE_SEC, cached prices are frozen, so get_ltp()/snapshot() fetch fresh REST quotes instead
+  (stops keep working during an outage); a gap longer than WS_GAP_LOG_SEC is logged on recovery.
 """
 from __future__ import annotations
 
@@ -11,6 +14,12 @@ import threading
 import time
 
 import config
+
+try:
+    from trading.common.angel_rate_limit import wait as _angel_wait
+except Exception:            # pacing is best effort
+    def _angel_wait(kind):
+        return 0.0
 
 _subs: dict[str, int] = {}        # token -> exchangeType (1 = NSE cash/index, 2 = NFO, 3 = BSE cash/index, 4 = BFO)
 
@@ -20,6 +29,23 @@ def _ws_types():
     return getattr(config, "INDEX_WS_TYPE", 1), getattr(config, "OPT_WS_TYPE", 2)
 _lock = threading.Lock()
 _last_tick = 0.0
+WS_STALE_SEC = 5.0          # older than this (no tick at all) -> treat cached LTPs as stale, use REST
+WS_GAP_LOG_SEC = 5.0        # log feed gaps longer than this (market hours only)
+
+
+def _stale_after() -> float:
+    return float(getattr(config, "WS_STALE_SEC", WS_STALE_SEC))
+
+
+def feed_stale() -> bool:
+    """True when the socket has gone quiet (no tick for WS_STALE_SEC) - cached prices may be frozen."""
+    return feed_age() > _stale_after()
+
+
+def _in_market(now=None) -> bool:
+    from datetime import datetime
+    n = now or datetime.now(); m = n.hour * 60 + n.minute
+    return 9 * 60 + 15 <= m <= 15 * 60 + 30
 
 # ---- "is the market actually trading today?" (calendar-independent holiday guard)
 # On an exchange holiday the index price never changes. Orders sent anyway are
@@ -54,6 +80,7 @@ def market_live() -> bool:
         return True
     if config.objconn is not None:
         try:
+            _angel_wait("quote")
             v = float(config.objconn.ltpData(config.INDEX_EXCH, "", config.INDEX_TOKEN)["data"]["ltp"])
             _idx["rest"].append(v)
             if len(set(_idx["rest"])) >= 2:
@@ -134,7 +161,10 @@ def _on_data(wsapp, message):
         tok = str(message["token"])
         px = message["last_traded_price"] / 100.0
         config.ltp[tok] = px
-        _last_tick = time.time()
+        now = time.time()
+        if _last_tick and now - _last_tick > float(getattr(config, "WS_GAP_LOG_SEC", WS_GAP_LOG_SEC)) and _in_market():
+            print(f"[WS] feed gap {now - _last_tick:.0f}s - ticks resumed (prices were fetched by REST meanwhile)")
+        _last_tick = now
         if tok == config.INDEX_TOKEN:
             _note_index_price(px)
             _note_index_bar(px)
@@ -196,33 +226,44 @@ def feed_age() -> float:
 
 
 def get_ltp(token, exchange=None, fallback_rest=True):
+    """Websocket price; REST when the token has no cached price or the feed has gone quiet (stale guard).
+    If REST fails too, the last cached price is returned (better than nothing for a stop check)."""
     t = str(token)
-    if t in config.ltp:
-        return config.ltp[t]
+    cached = config.ltp.get(t)
+    if cached is not None and not feed_stale():
+        return cached
     if fallback_rest and config.objconn is not None:
         try:
-            return float(config.objconn.ltpData(exchange or config.OPT_EXCH, "", t)["data"]["ltp"])
+            _angel_wait("quote")
+            v = float(config.objconn.ltpData(exchange or config.OPT_EXCH, "", t)["data"]["ltp"])
+            if cached is not None:
+                config.ltp[t] = v          # refresh the cache so the next caller sees the REST price
+            return v
         except Exception as e:
             print(f"[WS] REST LTP failed for {t}: {e}")
-    return None
+    return cached
 
 
 def snapshot(tokens) -> dict[str, float]:
     """LTP for every token: websocket cache first, then batched REST quotes."""
     out, missing = {}, []
+    stale = feed_stale()
     for t in tokens:
         t = str(t)
         v = config.ltp.get(t)
         if v is not None:
-            out[t] = v
-        else:
+            out[t] = v                     # kept as a fallback if the REST refresh below fails
+        if v is None or stale:
             missing.append(t)
     for i in range(0, len(missing), 50):
         chunk = missing[i:i + 50]
         try:
+            _angel_wait("quote")
             r = config.objconn.getMarketData("LTP", {config.OPT_EXCH: chunk})
             for q in (r or {}).get("data", {}).get("fetched", []) or []:
                 out[str(q["symbolToken"])] = float(q["ltp"])
+                if stale:
+                    config.ltp[str(q["symbolToken"])] = float(q["ltp"])
         except Exception as e:
             print(f"[WS] REST batch quote failed: {e}")
         time.sleep(0.35)
