@@ -34,6 +34,7 @@ _ob_lock = threading.Lock()
 _ob_ts = 0.0
 _pos_lock = threading.Lock()
 _pos_ts = 0.0
+_exec_info = threading.local()   # per thread: LTP when the last execute() started and how long it took (fill log)
 _OPEN = ("open", "pending", "trigger pending", "modified", "open pending", "validation pending", "put order req received")
 
 
@@ -162,11 +163,25 @@ def cancel(oid, variety="NORMAL"):
     return _retry(lambda _: config.objconn.cancelOrder(str(oid), v) or True, f"cancel({oid})")
 
 
+def last_exec():
+    """(signal_ltp, latency_ms) of this thread's last execute(); latency is None in DRY_RUN."""
+    return getattr(_exec_info, "signal", None), getattr(_exec_info, "latency_ms", None)
+
+
 def execute(symbol, token, qty, side, tag, emergency=False):
     """Place and see through one order. Returns (filled_qty, avg_price); (0, None) on failure."""
     side = side.upper()
+    _exec_info.signal, _exec_info.latency_ms = feed.get_ltp(token), None
+    t0 = time.monotonic()
+    q, avg = _execute(symbol, token, qty, side, tag, emergency)
+    if not config.DRY_RUN and q:
+        _exec_info.latency_ms = int((time.monotonic() - t0) * 1000)
+    return q, avg
+
+
+def _execute(symbol, token, qty, side, tag, emergency=False):
     if config.DRY_RUN:
-        ltp = feed.get_ltp(token)
+        ltp = _exec_info.signal
         if ltp is None:
             print(f"[DRY RUN] {side} {symbol}: no LTP - not filled")
             return 0, None

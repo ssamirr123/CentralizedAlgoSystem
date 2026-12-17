@@ -920,3 +920,24 @@ def test_ws_connect_disables_library_retry_and_reconnects(nep, monkeypatch):
     feed.connect()
     assert all(k.get("max_retry_attempt") == 0 for k in made) and len(made) == 3
     assert sleeps == [4.0, 8.0, 16.0]                         # quick repeated drops back off
+
+
+def test_paper_orders_write_signal_vs_fill_rows(nep, monkeypatch, tmp_path):
+    config = importlib.import_module("config")
+    feed = importlib.import_module("feed")
+    orders = importlib.import_module("broker.orders")
+    lc = importlib.import_module("live_context")
+    from context import Leg
+    monkeypatch.setattr(config, "RUNTIME_DIR", tmp_path)
+    monkeypatch.setattr(feed, "get_ltp", lambda token, exchange=None, fallback_rest=True: 61.0)
+    leg = Leg(strategy="st10", tag="NEP_ST10", expiry="2026-12-23", strike=25000, opt="PE", qty=65,
+              symbol="NIFTY23DEC2625000PE", token="9")
+    q, avg = orders.execute(leg.symbol, leg.token, leg.qty, leg.side, leg.tag)
+    assert orders.last_exec() == (61.0, None)                  # LTP when sent; no latency on paper
+    lc._log_fill(leg, "ENTRY", "SIGNAL", leg.side, avg, 60.9)
+    lc._log_fill(leg, "EXIT", "BROKER_SL", "BUY", 92.0, 90.0, signal=90.0, latency=None)
+    from trading.common import fill_log
+    rows = fill_log.read(tmp_path / "fills.csv")
+    assert rows[0]["strategy"] == "st10" and rows[0]["side"] == "SELL" and rows[0]["fill_px"] == "60.5"
+    assert rows[0]["slip_pts"] == "0.5" and rows[0]["mode"] == "PAPER" and rows[0]["ref_px"] == "60.9"
+    assert rows[1]["kind"] == "EXIT" and rows[1]["slip_pts"] == "2.0"

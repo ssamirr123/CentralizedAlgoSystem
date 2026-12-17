@@ -25,6 +25,10 @@ write_pid_file(config.ALGO_NAME)
 
 import instruments  # noqa: E402
 try:
+    from trading.common import fill_log  # noqa: E402
+except Exception:                                  # best effort
+    fill_log = None
+try:
     from trading.common.angel_rate_limit import wait as _angel_wait
 except Exception:            # pacing is best effort
     def _angel_wait(kind):
@@ -163,12 +167,21 @@ def report():
     print("[REPORT] " + journal.format_summary(journal.summary(t.replace(day=1).isoformat(), t.isoformat()), f"P&L by strategy {t:%B %Y} (month to date)"))
 
 
+def log_fill(kind, why, strike, opt, side, ltp, fill, ts):
+    if fill_log is not None:
+        fill_log.record(config.RUNTIME_DIR, config.ALGO_NAME, "PAPER" if config.DRY_RUN else "LIVE", "npt_condor", kind, why,
+                        f"NIFTY {strike}{opt}", side, config.LOT_SIZE * config.LOTS, signal_px=ltp, fill_px=fill, ref_px=ltp,
+                        ts=ts.replace("T", " "))
+
+
 def handle(ev, now_iso):
     t = ev["type"]
     if t == "ENTRY":
         p = ev["pos"]
         for leg in p["legs"]:                                   # paper fills with the backtest's slippage
+            ltp = leg[3]
             leg[3] = round(journal.fill(leg[3], "B" if leg[2] == 1 else "S"), 2)
+            log_fill("ENTRY", p.get("why", ""), leg[0], leg[1], "BUY" if leg[2] == 1 else "SELL", ltp, leg[3], now_iso)
         side = "CALL" if p["dir"] == CALL else "PUT"
         print(f"[DRY RUN] [ENTRY] {side} condor {config.LOTS} lot exp {p['expiry']} K {p['k']} | {legs_txt(p['legs'])} | "
               f"debit {p['debit']:.2f} target +{p['target']:.2f} pts | spot {p['entry_spot']:.0f} | {p['why']}")
@@ -177,6 +190,9 @@ def handle(ev, now_iso):
         fills = {k: journal.fill(v, "S" if any(int(s) == k[0] and o == k[1] and sd == 1 for s, o, sd, *_ in p["legs"]) else "B")
                  for k, v in ev["prices"].items()}
         net = journal.record(p, fills, now_iso, ev["why"])
+        for (k, o), fx in fills.items():
+            buy_leg = any(int(s) == k and o2 == o and sd == 1 for s, o2, sd, *_ in p["legs"])
+            log_fill("EXIT", ev["why"], k, o, "SELL" if buy_leg else "BUY", ev["prices"][(k, o)], fx, now_iso)
         print(f"[DRY RUN] [EXIT] {'CALL' if p['dir'] == CALL else 'PUT'} condor exp {p['expiry']} K {p['k']} - {ev['why']} | "
               f"value {ev['value']:.2f} vs debit {p['debit']:.2f} | net Rs {net:,.0f}")
     elif t == "WAIT_PRICES":

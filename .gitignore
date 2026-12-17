@@ -70,3 +70,6 @@ dist/
 # Downloaded token master caches
 *nifty_token*.csv
 
+
+# Weekly paper-vs-backtest reports and RED-streak state (written on the algo server)
+trading/data/weekly_check/

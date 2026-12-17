@@ -25,6 +25,10 @@ write_pid_file(config.ALGO_NAME)
 
 import feed  # noqa: E402
 try:
+    from trading.common import fill_log  # noqa: E402
+except Exception:                                  # best effort
+    fill_log = None
+try:
     from trading.common.angel_rate_limit import wait as _angel_wait
 except Exception:            # pacing is best effort
     def _angel_wait(kind):
@@ -101,6 +105,13 @@ def report():
     print("[REPORT] " + journal.format_summary(journal.summary(t.replace(day=1).isoformat(), t.isoformat()), f"P&L by strategy {t:%B %Y} (month to date)"))
 
 
+def log_fill(kind, why, sym, side, ref, fill):
+    """Paper: ref = the level the rules use, signal = live LTP when we acted, fill = the simulated fill."""
+    if fill_log is not None:
+        fill_log.record(config.RUNTIME_DIR, config.ALGO_NAME, "PAPER" if config.DRY_RUN else "LIVE", "gold_trend", kind, why,
+                        sym, side, config.LOTS * config.MULT, signal_px=feed.last_price(), fill_px=fill, ref_px=ref)
+
+
 def handle(ev, sym, ts_prev):
     t = ev["type"]; side = {1: "LONG", -1: "SHORT"}.get(ev.get("dir"), "")
     if t == "PENDING":
@@ -108,12 +119,14 @@ def handle(ev, sym, ts_prev):
     elif t == "CANCEL":
         print(f"[CANCEL] pending entry cancelled ({ev['reason']})")
     elif t == "ENTRY":
+        log_fill("ENTRY", "BREAKOUT", sym, "BUY" if ev["dir"] == 1 else "SELL", ev["price"], ev["price"])
         print(f"[DRY RUN] [ENTRY] {side} {config.LOTS} lot {sym} @ {ev['price']:.0f} stop {ev['stop']:.0f} (R {ev['R']:.0f})")
     elif t == "LADDER":
         print(f"[LADDER] {ev['k']}R reached -> stop {ev['stop']:.0f}")
     elif t == "EXIT":
         when = (ts_prev if ev.get("at_prev_bar") and ts_prev else datetime.fromisoformat(ev["ts"])).isoformat(timespec="minutes")
         net = journal.record(sym, ev, when)
+        log_fill("EXIT", ev["why"], sym, "SELL" if ev["dir"] == 1 else "BUY", ev["price"], ev["price"])
         print(f"[DRY RUN] [EXIT] {side} {sym} {ev['why']} @ {ev['price']:.0f} (entry {ev['entry']:.0f}) net Rs {net:,.0f}")
 
 
