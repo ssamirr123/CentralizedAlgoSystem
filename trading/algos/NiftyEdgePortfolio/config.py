@@ -84,7 +84,7 @@ STRATEGIES = {
     "straddle0920": {"enabled": True, "lots": 1, "tag": "NEP_STR920", "margin_per_lot": 315000},  # 2 short ATM legs (expiry day)
     # P44 Upsurge option BUYING (added 1 Dec 2026, paper): long options, so "margin" = premium paid (~Rs250 x 65 per lot)
     "upsurge_ce": {"enabled": True, "lots": 3, "tag": "NEP_UPCE", "margin_per_lot": 20000},
-    "upsurge_pe": {"enabled": True, "lots": 3, "tag": "NEP_UPPE", "margin_per_lot": 20000},
+    "upsurge_pe": {"enabled": True, "lots": 1, "tag": "NEP_UPPE", "margin_per_lot": 20000},   # 3 -> 1 lot (17 Dec 2026): weakest sleeve (P82 recheck: t 1.62, one-day dependent)
     # P63 NIFTY_BTST_Option_Buy (added 9 Dec 2026, paper first): Sanket's BTST rules, Rs62.5 options.
     # Long options: "margin" = premium for one side (~Rs62.5 x 1.5 x 65 = Rs6.1k) with room; CE and PE can both be held.
     "nifty_btst_option_buy": {"enabled": True, "lots": 1, "tag": "NEP_BTSTOB", "margin_per_lot": 10000},
