@@ -24,6 +24,11 @@ from trading.common.utils import write_pid_file  # noqa: E402
 write_pid_file(config.ALGO_NAME)
 
 import instruments  # noqa: E402
+try:
+    from trading.common.angel_rate_limit import wait as _angel_wait
+except Exception:            # pacing is best effort
+    def _angel_wait(kind):
+        return 0.0
 import journal  # noqa: E402
 import monitor  # noqa: E402
 from core import CALL, PositionCore  # noqa: E402
@@ -67,6 +72,7 @@ def daily_candles():
     end = datetime.now(); start = end - timedelta(days=config.HISTORY_DAYS)
     for attempt in range(1, 4):
         try:
+            _angel_wait("history")
             r = config.objconn.getCandleData({"exchange": config.INDEX_EXCH, "symboltoken": config.INDEX_TOKEN, "interval": "ONE_DAY",
                                               "fromdate": start.strftime("%Y-%m-%d 09:15"), "todate": end.strftime("%Y-%m-%d %H:%M")})
             rows = (r or {}).get("data") or []
@@ -80,6 +86,7 @@ def spot_quote():
     """dict(ltp, open, high, low) of NIFTY 50, or None."""
     for attempt in range(1, 4):
         try:
+            _angel_wait("quote")
             d = config.objconn.ltpData(config.INDEX_EXCH, "Nifty 50", config.INDEX_TOKEN)["data"]
             return {k: float(d[k]) for k in ("ltp", "open", "high", "low") if d.get(k) is not None}
         except Exception as e:
@@ -96,6 +103,7 @@ def prices(expiry: str, keys):
     out = {}
     for attempt in range(1, 3):
         try:
+            _angel_wait("quote")
             r = config.objconn.getMarketData("LTP", {config.OPT_EXCH: list(tok)})
             for q in (r or {}).get("data", {}).get("fetched", []) or []:
                 t = str(q.get("symbolToken"))

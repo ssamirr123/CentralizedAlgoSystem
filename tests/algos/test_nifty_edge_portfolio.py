@@ -842,3 +842,36 @@ def test_backfill_daily_pnl_plans_realised_per_exit_date(nep, tmp_path):
     z = bf.plan(str(p), "2026-12-10", "2026-12-14", True)
     assert ("2026-12-10", 0.0, 0) in z and not any(d in ("2026-12-12", "2026-12-13") for d, _, _ in z)
     assert bf.main(["--journal", str(p), "--from", "2026-12-11"]) == 0   # dry run, no network
+
+
+def test_feed_stale_guard_uses_rest_when_socket_is_quiet(nep, monkeypatch):
+    """Angel's socket drops several times a day: a cached price must not be trusted once ticks stop."""
+    config = importlib.import_module("config")
+    feed = importlib.import_module("feed")
+    calls = []
+
+    class Conn:
+        def ltpData(self, ex, sym, tok):
+            calls.append(tok); return {"data": {"ltp": 111.5}}
+
+        def getMarketData(self, mode, d):
+            toks = list(d.values())[0]; calls.extend(toks)
+            return {"data": {"fetched": [{"symbolToken": t, "ltp": 222.0} for t in toks]}}
+
+    monkeypatch.setattr(config, "objconn", Conn(), raising=False)
+    monkeypatch.setattr(config, "ltp", {"T1": 100.0, "T2": 200.0}, raising=False)
+    monkeypatch.setattr(feed.time, "time", lambda: 1000.0)
+    feed._last_tick = 998.0                                   # fresh (2 s): cache is used, no REST call
+    assert feed.get_ltp("T1") == 100.0 and calls == []
+    assert feed.snapshot(["T1", "T2"]) == {"T1": 100.0, "T2": 200.0} and calls == []
+    feed._last_tick = 980.0                                   # 20 s without a tick: stale -> REST
+    assert feed.feed_stale() is True
+    assert feed.get_ltp("T1") == 111.5 and config.ltp["T1"] == 111.5 and calls == ["T1"]
+    assert feed.snapshot(["T1", "T2"]) == {"T1": 222.0, "T2": 222.0} and config.ltp["T2"] == 222.0
+
+    class Down:
+        def ltpData(self, *a): raise RuntimeError("REST down")
+
+    monkeypatch.setattr(config, "objconn", Down(), raising=False)
+    assert feed.get_ltp("T1") == 222.0                        # REST failed too: last known (snapshot-refreshed) price, not None
+    assert feed.get_ltp("UNKNOWN") is None

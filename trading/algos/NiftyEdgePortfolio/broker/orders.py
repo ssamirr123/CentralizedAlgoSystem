@@ -19,6 +19,12 @@ import time
 import config
 import feed
 
+try:
+    from trading.common.angel_rate_limit import wait as _angel_wait
+except Exception:            # pacing is best effort
+    def _angel_wait(kind):
+        return 0.0
+
 _API_MIN_INTERVAL = 0.35
 _gate = threading.Lock()
 _last = 0.0
@@ -48,6 +54,7 @@ def _throttle_history():
         w = gap - (time.monotonic() - _hist_last)
         if w > 0:
             time.sleep(w)
+        _angel_wait("history")             # shared with SEP / Gold / NPT on this box (one Angel login)
         _hist_last = time.monotonic()
 
 

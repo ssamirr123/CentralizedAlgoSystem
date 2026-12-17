@@ -24,6 +24,11 @@ from trading.common.utils import write_pid_file  # noqa: E402
 write_pid_file(config.ALGO_NAME)
 
 import feed  # noqa: E402
+try:
+    from trading.common.angel_rate_limit import wait as _angel_wait
+except Exception:            # pacing is best effort
+    def _angel_wait(kind):
+        return 0.0
 import instruments  # noqa: E402
 import journal  # noqa: E402
 import monitor  # noqa: E402
@@ -58,6 +63,7 @@ def history(sym_token: str, days: int):
         to = min(frm + timedelta(days=25), end)
         for attempt in range(1, 4):
             try:
+                _angel_wait("history")
                 r = config.objconn.getCandleData({"exchange": config.EXCH, "symboltoken": sym_token, "interval": "ONE_MINUTE",
                                                   "fromdate": frm.strftime("%Y-%m-%d %H:%M"), "todate": to.strftime("%Y-%m-%d %H:%M")})
                 for row in (r or {}).get("data") or []:

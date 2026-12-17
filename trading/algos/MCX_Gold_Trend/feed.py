@@ -7,6 +7,12 @@ from datetime import datetime
 
 import config
 
+try:
+    from trading.common.angel_rate_limit import wait as _angel_wait
+except Exception:            # pacing is best effort
+    def _angel_wait(kind):
+        return 0.0
+
 _lock = threading.Lock()
 _tok = {"token": None, "symbol": None}
 _bars: dict[datetime, list] = {}          # minute start -> [o, h, l, c]
@@ -44,7 +50,10 @@ def _on_data(wsapp, message):
     global _last_tick
     try:
         if str(message.get("token")) == _tok["token"]:
-            note(message["last_traded_price"] / 100.0); _last_tick = time.time()
+            now = time.time()
+            if _last_tick and now - _last_tick > 30:
+                print(f"[WS] feed gap {now - _last_tick:.0f}s - ticks resumed (REST polled meanwhile)")
+            note(message["last_traded_price"] / 100.0); _last_tick = now
     except Exception as e:
         print(f"[WS ERROR] on_data: {e}")
 
@@ -78,6 +87,7 @@ def rest_poll():
     while not config.kill_switch:
         if _tok["token"] and config.objconn is not None and time.time() - _last_tick > 10:
             try:
+                _angel_wait("quote")
                 note(float(config.objconn.ltpData(config.EXCH, _tok["symbol"], _tok["token"])["data"]["ltp"]))
             except Exception as e:
                 print(f"[WS] REST LTP failed: {e}")
