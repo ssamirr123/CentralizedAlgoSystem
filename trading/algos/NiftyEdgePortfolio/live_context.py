@@ -3,6 +3,11 @@ Live implementation of context.Context: Angel One prices + orders (or paper fill
 """
 from __future__ import annotations
 
+try:
+    from trading.common import fill_log
+except Exception:          # logging is best effort
+    fill_log = None
+
 import json
 import os
 import time
@@ -27,6 +32,22 @@ def _market_open_now() -> bool:
     now = datetime.now()
     return (9, 15) <= (now.hour, now.minute) and (now.hour, now.minute, now.second) <= (15, 29, 50)
 
+
+
+_NO = object()
+
+
+def _log_fill(leg, kind, reason, side, fill_px, ref_px=None, signal=_NO, latency=_NO):
+    """One row in runtime/fills.csv: signal (LTP when the order went in) vs fill. Never raises."""
+    if fill_log is None:
+        return
+    try:
+        sig, lat = orders.last_exec()
+        fill_log.record(config.RUNTIME_DIR, config.ALGO_NAME, "PAPER" if config.DRY_RUN else "LIVE", leg.strategy, kind,
+                        reason, leg.symbol, side, leg.qty, signal_px=sig if signal is _NO else signal, fill_px=fill_px,
+                        ref_px=ref_px, latency_ms=lat if latency is _NO else latency)
+    except Exception as e:
+        print(f"[FILL LOG] {e}")
 
 class LiveContext(Context):
     def __init__(self, st: dict):
@@ -414,6 +435,7 @@ class LiveContext(Context):
         leg.qty = int(q)
         leg.entry_price = float(avg)
         leg.entry_dt = f"{datetime.now():%Y-%m-%d %H:%M:%S}"
+        _log_fill(leg, "ENTRY", reason, leg.side, avg, leg.meta.get("ref_price"))
         Strategy.set_stops(leg)
         if config.PLACE_BROKER_SL and leg.disaster_sl:
             leg.broker_sl_oid = orders.place_stoploss(leg.symbol, leg.token, leg.qty, leg.disaster_sl, leg.tag,
@@ -442,10 +464,12 @@ class LiveContext(Context):
         if not q:
             print(f"[ERROR] [{leg.strategy}] EXIT FAILED {leg.symbol} ({reason}) - STILL OPEN, CHECK THE BROKER")
             return False
+        _log_fill(leg, "EXIT", reason, _exit_side(leg), avg, leg.meta.get("exit_ref_price"))
         self._finish(leg, avg, reason)
         return True
 
     def record_broker_sl_fill(self, leg: Leg, avg):
+        _log_fill(leg, "EXIT", "BROKER_SL", _exit_side(leg), avg, leg.disaster_sl, signal=leg.disaster_sl, latency=None)
         self._finish(leg, avg, "BROKER_SL")
 
     def _finish(self, leg, price, reason):

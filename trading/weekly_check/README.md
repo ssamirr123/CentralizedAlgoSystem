@@ -1,0 +1,38 @@
+# Weekly paper-vs-backtest check
+
+One report a week for NEP, SEP, MCX_Gold_Trend and NiftyPositionTrade. It reads files only:
+`runtime/journal.csv`, `runtime/fills.csv` and `logs/<date>/app.log` of each algo. No broker login.
+
+| Section | What it answers |
+|---|---|
+| 1. Result vs backtest | Is each sleeve's week normal for that strategy? The week's net is compared with that sleeve's own backtest weeks × live lots (`baseline.json`). **GREEN**: inside p10..p90 or better. **AMBER**: bottom 10%, no trades when the backtest usually trades, or far too many. **RED**: worse than the worst backtest week, or the paper fall from peak exceeds 1.5× the backtest MDD. |
+| 2. Execution | From `fills.csv`. Slippage = fill vs LTP when the order went in. Drift = LTP vs the price the rules used. Latency on live orders. |
+| 3. Health | Restarts, failed entries and exits, API failures, access-rate errors, websocket drops and feed gaps, per day. |
+| 4. Replay match (optional, Mac) | The live code replayed on the week's data vs the paper legs: matched, missed and extra trades. |
+
+**Standing rule** (agreed in advance): 2 RED weeks in a row → cut that sleeve to 1 lot. 3 → pause it.
+One bad week alone means nothing.
+
+## Run
+
+    python3 -m trading.weekly_check.check                          # this week, Monday -> today
+    python3 -m trading.weekly_check.check --week-ending 2026-12-18 --send
+
+Cron on each algo server (server clock in IST), Friday 23:45: after Gold closes at 23:30 and before the 00:05 shutdown:
+
+    45 23 * * 5 cd /path/to/CentralizedAlgoSystem && python3 -m trading.weekly_check.check --send >> trading/logs/weekly_check.log 2>&1
+
+The report is saved to `trading/data/weekly_check/<date>.md`. `state.json` there keeps the RED streaks.
+Algos that don't run on that server show as INFO.
+
+## Replay match (on the Mac, once the week's data is in the data folder)
+
+    cd trading/algos/NiftyEdgePortfolio && python -m replay.replay --data "<data>" --from 2026-12-14 --to 2026-12-18
+    python3 -m trading.weekly_check.check --week-ending 2026-12-18 --algos-dir <copy of the server's algos runtime> --replay NEP=replay_trades.csv
+
+## Baseline
+
+`baseline.json` = weekly net per lot from the backtest / live-code replay trade lists. Rebuild it on the Mac
+after a strategy changes, then commit it:
+
+    python3 -m trading.weekly_check.build_baseline --vault "/Users/samirkuila/Trading Strategy/Obsidian"
