@@ -41,7 +41,7 @@ ALGOS = ("NiftyEdgePortfolio", "SensexEdgePortfolio", "MCX_Gold_Trend", "NiftyPo
 SHORT = {"NiftyEdgePortfolio": "NEP", "SensexEdgePortfolio": "SEP", "MCX_Gold_Trend": "GOLD", "NiftyPositionTrade": "NPT"}
 SINGLE = {"MCX_Gold_Trend": "gold_trend", "NiftyPositionTrade": "npt_condor"}
 HEALTH = {
-    "restarts": r"\[STARTUP\]",
+    "starts": r"\[STARTUP\].*DRY_RUN=",          # the one start banner (not the 15:31 stop/shutdown lines)
     "entry_failed": r"ENTRY FAILED",
     "exit_failed": r"EXIT FAILED",
     "api_failed": r"\[API FAILED\]|\[ORDER FAILED\]",
@@ -62,6 +62,24 @@ def _literal(path: Path, name: str):
     except Exception:
         pass
     return None
+
+
+def lot_units(algos_dir: Path = ALGOS_DIR) -> dict[str, float]:
+    """Journal qty per lot: LOT_SIZE (NEP/SEP/NPT option legs) or MULT (Gold futures journal qty = lots x MULT)."""
+    out = {}
+    for algo in ALGOS:
+        cfg = algos_dir / algo / "config.py"
+        if cfg.exists():
+            v = _literal(cfg, "MULT" if algo == "MCX_Gold_Trend" else "LOT_SIZE")
+            if v:
+                out[algo] = float(v)
+    return out
+
+
+def row_lots(r: dict, unit: float | None, default: int) -> float:
+    """Lots this closed leg was actually traded with (journal qty / lot size); config lots if unknown."""
+    q = _f(r.get("qty"), 0.0)
+    return max(q / unit, 1e-9) if unit and q > 0 else float(default)
 
 
 def sleeves(algos_dir: Path = ALGOS_DIR) -> dict[str, int]:
@@ -120,10 +138,11 @@ def _f(x, default=0.0):
         return default
 
 
-def max_drawdown(rows: list[dict]) -> float:
+def max_drawdown(rows: list[dict], unit: float | None = None, default_lots: int = 1) -> float:
+    """Largest fall from peak of the cumulative PER-LOT net (each leg divided by the lots it was traded with)."""
     by_day = defaultdict(float)
     for r in rows:
-        by_day[str(r.get("exit_dt", ""))[:10]] += _f(r.get("net_rs"))
+        by_day[str(r.get("exit_dt", ""))[:10]] += _f(r.get("net_rs")) / row_lots(r, unit, default_lots)
     cum = peak = dd = 0.0
     for d in sorted(by_day):
         cum += by_day[d]; peak = max(peak, cum); dd = min(dd, cum - peak)
@@ -136,8 +155,8 @@ def judge(net: float, n: int, lots: int, base: dict | None, dd_since_start: floa
         return "INFO", "no weekly baseline (health only)"
     notes = []
     status = "GREEN"
-    if dd_since_start < 1.5 * base["mdd"] * lots:
-        status = "RED"; notes.append(f"fall from peak {dd_since_start:,.0f} > 1.5x backtest MDD")
+    if dd_since_start < 1.5 * base["mdd"]:            # both per lot
+        status = "RED"; notes.append(f"fall from peak {dd_since_start:,.0f}/lot > 1.5x backtest MDD")
     if n and net < base["min"] * lots:
         status = "RED"; notes.append("worse than the worst backtest week")
     elif n and net < base["p10"] * lots and status != "RED":
@@ -187,6 +206,7 @@ def run(week_end: date, algos_dir: Path = ALGOS_DIR, baseline_path: Path = BASEL
     base = json.load(open(baseline_path))["sleeves"] if Path(baseline_path).exists() else {}
     state = json.load(open(state_path)) if state_path and Path(state_path).exists() else {}
     live = sleeves(algos_dir)
+    units = lot_units(algos_dir)
     L = [f"WEEKLY CHECK  {frm} -> {to}", "",
          "1) RESULT vs BACKTEST (net Rs, live lots; normal = backtest p10..p90 week)",
          f"   {'sleeve':<28}{'lots':>4}{'legs':>5}{'net':>9}  {'normal range':>17}  status"]
@@ -200,13 +220,17 @@ def run(week_end: date, algos_dir: Path = ALGOS_DIR, baseline_path: Path = BASEL
         wk = [r for r in rows if frm <= str(r.get("exit_dt", ""))[:10] <= to]
         net = sum(_f(r.get("net_rs")) for r in wk)
         b = base.get(key)
+        traded = max((row_lots(r, units.get(algo), lots) for r in wk), default=lots)
+        lots_eff = max(1, round(traded))                  # judge the week at the size it was traded (lot changes)
         if has_journal[algo]:
-            status, note = judge(net, len(wk), lots, b, max_drawdown(rows), frac)
+            status, note = judge(net, len(wk), lots_eff, b, max_drawdown(rows, units.get(algo), lots), frac)
+            if lots_eff != lots:
+                note = "; ".join(x for x in (f"traded at {lots_eff} lots, now {lots}", note) if x)
         else:
-            status, note = "INFO", "no journal.csv on this machine (run on the algo server)"
+            status, note = "INFO", "no journal.csv here yet (not running on this server, or no closed trade yet)"
         k = streak(state, key, to, status)
-        rng = f"{b['p10'] * lots:>8,.0f}..{b['p90'] * lots:<8,.0f}" if b else f"{'-':>17}"
-        L.append(f"   {SHORT[algo] + ' ' + strat:<28}{lots:>4}{len(wk):>5}{net:>9,.0f}  {rng}  {status}"
+        rng = f"{b['p10'] * lots_eff:>8,.0f}..{b['p90'] * lots_eff:<8,.0f}" if b else f"{'-':>17}"
+        L.append(f"   {SHORT[algo] + ' ' + strat:<28}{lots_eff:>4}{len(wk):>5}{net:>9,.0f}  {rng}  {status}"
                  + (f"  ({note})" if note else ""))
         result["sleeves"][key] = {"lots": lots, "legs": len(wk), "net": round(net, 2), "status": status, "note": note,
                                   "red_streak": k}
@@ -243,8 +267,8 @@ def run(week_end: date, algos_dir: Path = ALGOS_DIR, baseline_path: Path = BASEL
             L.append(f"   {SHORT[algo]:<5} no logs found for {frm}..{to} on this machine")
             continue
         t = {k: sum(d[k] for d in h.values()) for k in HEALTH}
-        flag = "!" if (t["entry_failed"] or t["exit_failed"] or t["restarts"] > len(h) + 1 or t["access_rate"] > 20) else " "
-        L.append(f" {flag} {SHORT[algo]:<5} days {len(h)} | restarts {t['restarts']} | entry/exit failed {t['entry_failed']}/"
+        flag = "!" if (t["entry_failed"] or t["exit_failed"] or t["starts"] > len(h) + 1 or t["access_rate"] > 20) else " "
+        L.append(f" {flag} {SHORT[algo]:<5} days {len(h)} | starts {t['starts']} | entry/exit failed {t['entry_failed']}/"
                  f"{t['exit_failed']} | API failed {t['api_failed']} | access-rate {t['access_rate']} | WS drops "
                  f"{t['ws_drops']} | feed gaps {t['feed_gaps']} | errors {t['errors']}")
         bad = [d for d, c in h.items() if c["entry_failed"] or c["exit_failed"]]
