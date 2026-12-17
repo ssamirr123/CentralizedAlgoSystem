@@ -191,20 +191,77 @@ def _send_subscribe(tokmap: dict[str, int]):
         print(f"[WS] subscribe failed: {e}")
 
 
+# ---- reconnect handling (Dec 2026) ----
+# smartapi-python's own retry is broken for a long-running feed: its retry counter never resets
+# (max_retry_attempt=1 -> every second drop closes "max retry attempts reached") and it reconnects by
+# calling connect() INSIDE its error handler (nested run_forever -> each close logged 3 times). So the
+# library's retry is switched off (max_retry_attempt=0) and this loop reconnects with a fresh socket:
+# 2 s after a drop, doubling up to 30 s if drops repeat within 2 minutes. A watchdog forces a reconnect
+# when the socket looks open but no tick arrives for WS_STALL_SEC in market hours (silent stall).
+WS_STALL_SEC = 30.0
+_ws = {"day": None, "reconnects": 0, "up_since": 0.0, "forced_at": 0.0}
+
+
+def _count_reconnect() -> int:
+    from datetime import date
+    d = date.today().isoformat()
+    if _ws["day"] != d:
+        _ws.update(day=d, reconnects=0)
+    _ws["reconnects"] += 1
+    return _ws["reconnects"]
+
+
+def next_delay(prev: float, uptime: float) -> float:
+    """2 s after a connection that lived > 2 min; otherwise double the last delay (max 30 s)."""
+    return 2.0 if uptime > 120 else min(30.0, max(2.0, prev * 2))
+
+
+def should_force_reconnect(now: float, last_tick: float, up_since: float, forced_at: float, in_market: bool,
+                           stall: float = WS_STALL_SEC) -> bool:
+    if not in_market or not up_since:
+        return False
+    return now - max(last_tick, up_since) > stall and now - forced_at > 60
+
+
+def _watchdog():
+    while not config.kill_switch:
+        time.sleep(5)
+        now = time.time()
+        stall = float(getattr(config, "WS_STALL_SEC", WS_STALL_SEC))
+        if should_force_reconnect(now, _last_tick, _ws["up_since"], _ws["forced_at"], _in_market(), stall):
+            print(f"[WS] no ticks for {now - max(_last_tick, _ws['up_since']):.0f}s with the socket open - forcing a reconnect")
+            _ws["forced_at"] = now
+            try:
+                config.sws.close_connection()
+            except Exception as e:
+                print(f"[WS] force close failed: {e}")
+
+
 def connect():
     """Reconnect forever (run on a daemon thread)."""
     from SmartApi.smartWebSocketV2 import SmartWebSocketV2
+    threading.Thread(target=_watchdog, daemon=True).start()
+    delay = 2.0
     while not config.kill_switch:
+        t0 = time.time()
+        _ws["up_since"] = t0
         try:
-            config.sws = SmartWebSocketV2(config.token, config.apikey, config.clientid, config.objconn.getfeedToken())
+            config.sws = SmartWebSocketV2(config.token, config.apikey, config.clientid, config.objconn.getfeedToken(),
+                                          max_retry_attempt=0)
             config.sws.on_open = _on_open
             config.sws.on_data = _on_data
-            config.sws.on_error = lambda w, e: print(f"[WS ERROR] {e}")
-            config.sws.on_close = lambda w: print("[WS] closed - will reconnect")
-            config.sws.connect()
+            config.sws.on_error = lambda *a: None        # logged once below, with the uptime
+            config.sws.on_close = lambda *a: None
+            config.sws.connect()                         # blocks until the socket closes
         except Exception as e:
             print(f"[WS] connection error: {e}")
-        time.sleep(5)
+        _ws["up_since"] = 0.0
+        if config.kill_switch:
+            break
+        up = time.time() - t0
+        delay = next_delay(delay, up)
+        print(f"[WS] disconnected after {up:,.0f}s - reconnect #{_count_reconnect()} today in {delay:.0f}s")
+        time.sleep(delay)
 
 
 def subscribe(tokens, exchange_type: int | None = None):
