@@ -875,3 +875,48 @@ def test_feed_stale_guard_uses_rest_when_socket_is_quiet(nep, monkeypatch):
     monkeypatch.setattr(config, "objconn", Down(), raising=False)
     assert feed.get_ltp("T1") == 222.0                        # REST failed too: last known (snapshot-refreshed) price, not None
     assert feed.get_ltp("UNKNOWN") is None
+
+
+def test_ws_reconnect_backoff_and_stall_watchdog(nep):
+    feed = importlib.import_module("feed")
+    assert feed.next_delay(2.0, 3600) == 2.0                  # long-lived socket dropped: retry fast
+    assert feed.next_delay(2.0, 10) == 4.0 and feed.next_delay(16.0, 5) == 30.0 and feed.next_delay(30.0, 5) == 30.0
+    f = feed.should_force_reconnect
+    assert f(1000, 990, 500, 0, True) is False                # ticked 10 s ago
+    assert f(1000, 960, 500, 0, True) is True                 # open but silent 40 s in market hours
+    assert f(1000, 960, 500, 0, False) is False               # outside market hours: silence is normal
+    assert f(1000, 0, 980, 0, True) is False                  # just reconnected, first tick not due yet
+    assert f(1000, 960, 500, 970, True) is False              # forced 30 s ago: wait
+    assert f(1000, 960, 0, 0, True) is False                  # socket not up
+
+
+def test_ws_connect_disables_library_retry_and_reconnects(nep, monkeypatch):
+    import sys, types
+    config = importlib.import_module("config")
+    feed = importlib.import_module("feed")
+    made = []
+
+    class FakeWS:
+        def __init__(self, *a, **k):
+            made.append(k)
+
+        def connect(self):
+            return None                                       # drops at once
+
+    mod = types.ModuleType("SmartApi.smartWebSocketV2"); mod.SmartWebSocketV2 = FakeWS
+    monkeypatch.setitem(sys.modules, "SmartApi", types.ModuleType("SmartApi"))
+    monkeypatch.setitem(sys.modules, "SmartApi.smartWebSocketV2", mod)
+    monkeypatch.setattr(feed, "_watchdog", lambda: None)
+    monkeypatch.setattr(config, "objconn", types.SimpleNamespace(getfeedToken=lambda: "ft"), raising=False)
+    sleeps = []
+
+    def fake_sleep(s):
+        sleeps.append(s)
+        if len(sleeps) >= 3:
+            config.kill_switch = True
+
+    monkeypatch.setattr(feed.time, "sleep", fake_sleep)
+    monkeypatch.setattr(config, "kill_switch", False, raising=False)
+    feed.connect()
+    assert all(k.get("max_retry_attempt") == 0 for k in made) and len(made) == 3
+    assert sleeps == [4.0, 8.0, 16.0]                         # quick repeated drops back off
