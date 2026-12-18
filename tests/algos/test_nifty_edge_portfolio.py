@@ -941,3 +941,24 @@ def test_paper_orders_write_signal_vs_fill_rows(nep, monkeypatch, tmp_path):
     assert rows[0]["strategy"] == "st10" and rows[0]["side"] == "SELL" and rows[0]["fill_px"] == "60.5"
     assert rows[0]["slip_pts"] == "0.5" and rows[0]["mode"] == "PAPER" and rows[0]["ref_px"] == "60.9"
     assert rows[1]["kind"] == "EXIT" and rows[1]["slip_pts"] == "2.0"
+
+
+def test_open_bar_seen_from_the_first_seconds_needs_no_backfill(nep):
+    """Feed connected before 09:15: the 09:15:00 first tick sees the open -> bar complete, no 09:16 getCandleData.
+    A first tick mid-minute (late start / after an outage) still marks the minute for backfill."""
+    from datetime import datetime
+    feed = importlib.import_module("feed")
+    t = datetime(2026, 12, 18, 9, 15, 0)
+    feed._note_index_bar(25650.0, now=t)
+    feed._note_index_bar(25660.0, now=t.replace(second=30))
+    feed._note_index_bar(25655.0, now=t.replace(minute=16, second=0))
+    assert feed.index_bars(t.date())[1] == set()
+    feed._note_index_bar(25700.0, now=t.replace(minute=20, second=12))      # 4-min outage, back mid-minute
+    assert feed.index_bars(t.date())[1] == {5}
+
+
+def test_no_feed_gap_alarm_for_the_quiet_minutes_before_the_open(nep):
+    from datetime import datetime
+    feed = importlib.import_module("feed")
+    assert not feed._gap_in_session(datetime(2026, 12, 18, 9, 13, 33).timestamp())   # pre-open lull -> no log
+    assert feed._gap_in_session(datetime(2026, 12, 18, 11, 2, 0).timestamp())        # real mid-session gap -> log

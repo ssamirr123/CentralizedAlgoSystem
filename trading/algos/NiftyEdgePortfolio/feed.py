@@ -91,6 +91,7 @@ def market_live() -> bool:
 
 
 # ---- 1-min NIFTY bars built from WebSocket ticks (no API calls; getCandleData only backfills gaps) ----
+BAR_OPEN_GRACE_SEC = 5           # a first tick within this many seconds of the minute start means we saw the bar open
 _bars = {"day": None, "m": {}, "partial": set(), "last_ts": None}
 _fut = {"token": None, "bars": {"day": None, "m": {}, "partial": set(), "last_ts": None}}   # NIFTY near-month future
 
@@ -106,8 +107,11 @@ def _note_bar(store: dict, px: float, now=None):
     if store["day"] != d:
         store.update(day=d, m={}, partial=set(), last_ts=None)
     last = store["last_ts"]
-    if last is None or (now - last).total_seconds() > 60:
-        store["partial"].add(m)          # first tick after a start / outage: this minute may be incomplete
+    if (last is None or (now - last).total_seconds() > 60) and now.second >= BAR_OPEN_GRACE_SEC:
+        # first tick after a start / outage, arriving mid-minute: this minute may be incomplete (API backfill).
+        # A first tick in the minute's first seconds (09:15:00 open with the feed already connected) saw the
+        # open, so the bar is complete - no getCandleData at 09:16, when NEP and SEP used to burst together.
+        store["partial"].add(m)
     store["last_ts"] = now
     b = store["m"].get(m)
     if b is None:
@@ -155,6 +159,14 @@ def future_bars(day=None):
     return _store_bars(_fut["bars"], day)
 
 
+def _gap_in_session(last_ts: float) -> bool:
+    """A gap counts only if the last tick was already inside the session: the quiet minutes between the pre-open
+    and 09:15 are not a feed problem (SEP logged 'feed gap 87s' at 09:15:00 every day)."""
+    from datetime import datetime
+    t = datetime.fromtimestamp(last_ts)
+    return t.hour * 60 + t.minute >= 555
+
+
 def _on_data(wsapp, message):
     global _last_tick
     try:
@@ -162,7 +174,8 @@ def _on_data(wsapp, message):
         px = message["last_traded_price"] / 100.0
         config.ltp[tok] = px
         now = time.time()
-        if _last_tick and now - _last_tick > float(getattr(config, "WS_GAP_LOG_SEC", WS_GAP_LOG_SEC)) and _in_market():
+        if _last_tick and now - _last_tick > float(getattr(config, "WS_GAP_LOG_SEC", WS_GAP_LOG_SEC)) and _in_market() \
+                and _gap_in_session(_last_tick):
             print(f"[WS] feed gap {now - _last_tick:.0f}s - ticks resumed (prices were fetched by REST meanwhile)")
         _last_tick = now
         if tok == config.INDEX_TOKEN:
