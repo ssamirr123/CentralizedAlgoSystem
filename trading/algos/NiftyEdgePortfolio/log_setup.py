@@ -71,6 +71,10 @@ def _tg_config():
         import config
         if not getattr(config, 'telegram_enabled', False):
             return None
+        # Mirroring EVERY log line is opt-in (TELEGRAM_FORWARD_LOGS=true): the bot normally gets only the daily
+        # summary (trading/weekly_check/daily.py) and the weekly check.
+        if os.environ.get('TELEGRAM_FORWARD_LOGS', 'false').strip().lower() not in ('1', 'true', 'yes', 'on'):
+            return None
         token = getattr(config, 'telegram_bot_token', '') or ''
         chat_id = getattr(config, 'telegram_chat_id', '') or ''
         if token and chat_id:

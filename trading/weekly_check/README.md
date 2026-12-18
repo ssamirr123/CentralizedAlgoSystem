@@ -36,3 +36,12 @@ Algos that don't run on that server show as INFO.
 after a strategy changes, then commit it:
 
     python3 -m trading.weekly_check.build_baseline --vault "/Users/samirkuila/Trading Strategy/Obsidian"
+
+## Daily summary (Telegram)
+
+`daily.py`: today's net and the week so far by sleeve, open NEP/SEP legs, health counts and fills. It runs at 15:40 (after NEP/SEP) and 23:40 (after Gold), Mon–Fri, IST server clock:
+
+    40 15 * * 1-5 cd /trading-app && /trading-app/venv/bin/python3 -m trading.weekly_check.daily --send >> /trading-app/trading/logs/daily_report.log 2>&1
+    40 23 * * 1-5 cd /trading-app && /trading-app/venv/bin/python3 -m trading.weekly_check.daily --send >> /trading-app/trading/logs/daily_report.log 2>&1
+
+The bot and chat come from `trading/.env`: `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`. Set `TELEGRAM_REPORT_BOT_TOKEN` / `TELEGRAM_REPORT_CHAT_ID` to send the daily and weekly reports to a different bot or chat. NEP/SEP forward every log line to Telegram only if `TELEGRAM_FORWARD_LOGS=true` (off by default). Every send prints `[TELEGRAM] sent` or `[TELEGRAM] failed: <reason>`.

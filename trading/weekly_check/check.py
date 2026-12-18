@@ -307,18 +307,34 @@ def _env(name: str) -> str:
     return ""
 
 
+def _report_target() -> tuple[str, str]:
+    """Reports go to TELEGRAM_REPORT_BOT_TOKEN / TELEGRAM_REPORT_CHAT_ID if set (a separate bot or chat),
+    else to TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID."""
+    return (_env("TELEGRAM_REPORT_BOT_TOKEN") or _env("TELEGRAM_BOT_TOKEN"),
+            _env("TELEGRAM_REPORT_CHAT_ID") or _env("TELEGRAM_CHAT_ID"))
+
+
 def send_telegram(text: str) -> bool:
-    token, chat = _env("TELEGRAM_BOT_TOKEN"), _env("TELEGRAM_CHAT_ID")
+    token, chat = _report_target()
     if not (token and chat):
-        print("[WEEKLY] Telegram not configured (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID) - report saved only")
+        print("[TELEGRAM] not configured (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID in trading/.env) - report saved only")
         return False
     import html
     import requests
     ok = True
     for i in range(0, len(text), 3500):
-        r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", timeout=15,
-                          data={"chat_id": chat, "text": f"<pre>{html.escape(text[i:i + 3500])}</pre>", "parse_mode": "HTML"})
-        ok = ok and r.ok
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", timeout=15,
+                              data={"chat_id": chat, "text": f"<pre>{html.escape(text[i:i + 3500])}</pre>", "parse_mode": "HTML"})
+            j = r.json() if r.content else {}
+            if not j.get("ok"):
+                ok = False
+                print(f"[TELEGRAM] failed: {j.get('description', r.status_code)}")
+        except Exception as e:                          # never print the URL (it contains the token)
+            ok = False
+            print(f"[TELEGRAM] failed: {type(e).__name__}")
+    if ok:
+        print("[TELEGRAM] sent")
     return ok
 
 

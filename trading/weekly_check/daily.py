@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Daily Telegram summary for NEP, SEP, MCX_Gold_Trend and NiftyPositionTrade (files only, no broker login).
+
+  python3 -m trading.weekly_check.daily                 today
+  python3 -m trading.weekly_check.daily --day 2026-12-18 --send
+
+Cron on the algo server (IST): 15:40 Mon-Fri (NEP/SEP done at 15:31) and 23:40 Mon-Fri (Gold flat at 23:30).
+Sends to TELEGRAM_REPORT_BOT_TOKEN / TELEGRAM_REPORT_CHAT_ID if set, else TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID.
+Saved to trading/data/daily_report/<day>.md.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from datetime import date, timedelta
+from pathlib import Path
+
+from trading.weekly_check.check import (ALGOS, ALGOS_DIR, HEALTH, SHORT, TRADING, _f, fills, health, journal,
+                                        send_telegram, sleeves)
+
+OUT_DIR = TRADING / "data" / "daily_report"
+
+
+def open_legs(algos_dir: Path, algo: str) -> list[str]:
+    """Open legs from NEP/SEP runtime/state.json (other algos: none listed)."""
+    try:
+        st = json.load(open(algos_dir / algo / "runtime" / "state.json"))
+    except Exception:
+        return []
+    out = []
+    for g in st.get("legs", []) or []:
+        if g.get("status") == "OPEN":
+            out.append(f"{SHORT[algo]} {g.get('strategy', '')}: {g.get('side', 'SELL')} {g.get('symbol', '')} x{g.get('qty', '')} @ {g.get('entry_price', '')}")
+    return out
+
+
+def report(day: date, algos_dir: Path = ALGOS_DIR) -> tuple[str, dict]:
+    d = day.isoformat()
+    wk = (day - timedelta(days=day.weekday())).isoformat()
+    live = sleeves(algos_dir)
+    jr = {a: journal(algos_dir, a) for a in ALGOS}
+    L = [f"DAILY REPORT  {d} ({day:%a})", "", f"   {'sleeve':<28}{'lots':>4}{'legs':>5}{'today':>9}{'week':>9}"]
+    tot_d = tot_w = legs = 0
+    res = {"day": d, "sleeves": {}}
+    for key, lots in live.items():
+        algo, strat = key.split("/")
+        rows = [r for r in jr[algo] if r.get("strategy") == strat]
+        td = [r for r in rows if str(r.get("exit_dt", ""))[:10] == d]
+        nd = sum(_f(r.get("net_rs")) for r in td)
+        nw = sum(_f(r.get("net_rs")) for r in rows if wk <= str(r.get("exit_dt", ""))[:10] <= d)
+        tot_d += nd; tot_w += nw; legs += len(td)
+        res["sleeves"][key] = {"legs": len(td), "today": round(nd, 2), "week": round(nw, 2)}
+        if td or nw:
+            L.append(f"   {SHORT[algo] + ' ' + strat:<28}{lots:>4}{len(td):>5}{nd:>9,.0f}{nw:>9,.0f}")
+    L.append(f"   {'TOTAL':<28}{'':>4}{legs:>5}{tot_d:>9,.0f}{tot_w:>9,.0f}")
+    res.update(total_today=round(tot_d, 2), total_week=round(tot_w, 2))
+    if not any(s["legs"] or s["week"] for s in res["sleeves"].values()):
+        L.append("   (no closed trades this week)")
+    opens = [x for a in ALGOS for x in open_legs(algos_dir, a)]
+    L += ["", f"OPEN LEGS ({len(opens)})"] + ([f"   {x}" for x in opens] or ["   none"])
+    L += ["", "HEALTH (today; ! = needs a look)"]
+    for algo in ALGOS:
+        h = health(algos_dir, algo, [d]).get(d)
+        if h is None:
+            continue
+        flag = "!" if (h["entry_failed"] or h["exit_failed"] or h["starts"] > 1 or h["api_failed"]) else " "
+        L.append(f" {flag} {SHORT[algo]:<5} starts {h['starts']} | entry/exit failed {h['entry_failed']}/{h['exit_failed']} | "
+                 f"API failed {h['api_failed']} | WS drops {h['ws_drops']} | feed gaps {h['feed_gaps']} | errors {h['errors']}")
+        res.setdefault("health", {})[algo] = h
+    fl = [(a, fills(algos_dir, a, d, d)) for a in ALGOS]
+    if any(r for _, r in fl):
+        L += ["", "FILLS (slip > 0 = worse than the price when sent)"]
+        for a, rs in fl:
+            sl = [_f(r["slip_pts"]) for r in rs if r["slip_pts"] != ""]
+            if rs:
+                L.append(f"   {SHORT[a]:<5} {len(rs)} orders | avg slip {sum(sl) / len(sl) if sl else 0:.2f} pts | "
+                         f"{sum(_f(r['slip_rs']) for r in rs if r['slip_rs'] != ''):,.0f} Rs")
+    return "\n".join(L), res
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Daily Telegram summary")
+    ap.add_argument("--day", help="YYYY-MM-DD (default today)")
+    ap.add_argument("--send", action="store_true")
+    ap.add_argument("--algos-dir", default=str(ALGOS_DIR))
+    ap.add_argument("--out", default=str(OUT_DIR))
+    a = ap.parse_args()
+    day = date.fromisoformat(a.day) if a.day else date.today()
+    text, _ = report(day, Path(a.algos_dir))
+    print(text)
+    out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
+    (out / f"{day.isoformat()}.md").write_text("```\n" + text + "\n```\n")
+    if a.send:
+        send_telegram(text)
+
+
+if __name__ == "__main__":
+    main()
