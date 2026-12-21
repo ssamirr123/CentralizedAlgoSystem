@@ -29,6 +29,21 @@ def test_reports_can_go_to_a_separate_bot_or_chat(monkeypatch):
     assert check.send_telegram("x") is False
 
 
+def test_daily_and_weekly_reports_use_their_own_bots(monkeypatch):
+    env = {"TELEGRAM_BOT_TOKEN": "algo", "TELEGRAM_CHAT_ID": "1", "TELEGRAM_REPORT_BOT_TOKEN": "rep", "TELEGRAM_REPORT_CHAT_ID": "2"}
+    monkeypatch.setattr(check, "_env", lambda n: env.get(n, ""))
+    assert check._report_target("daily") == check._report_target("weekly") == ("rep", "2")   # old single-bot setup unchanged
+    env.update({"TELEGRAM_WEEKLY_BOT_TOKEN": "wk", "TELEGRAM_WEEKLY_CHAT_ID": "3",
+                "TELEGRAM_DAILY_BOT_TOKEN": "dy", "TELEGRAM_DAILY_CHAT_ID": "4"})
+    assert check._report_target("weekly") == ("wk", "3")
+    assert check._report_target("daily") == ("dy", "4")
+    sent = []
+    monkeypatch.setattr(check, "send_telegram", lambda text, kind="weekly": sent.append(kind) or True)
+    monkeypatch.setattr(daily, "send_telegram", lambda text, kind="weekly": sent.append(kind) or True)
+    import inspect
+    assert 'kind="daily"' in inspect.getsource(daily.main) and 'kind="weekly"' in inspect.getsource(check.main)
+
+
 def test_log_lines_go_to_telegram_only_when_switched_on(monkeypatch):
     import importlib, sys
     from pathlib import Path

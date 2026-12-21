@@ -5,7 +5,7 @@
   python3 -m trading.weekly_check.daily --day 2026-12-18 --send
 
 Cron on the algo server (IST): 15:40 Mon-Fri (NEP/SEP done at 15:31) and 23:40 Mon-Fri (Gold flat at 23:30).
-Sends to TELEGRAM_REPORT_BOT_TOKEN / TELEGRAM_REPORT_CHAT_ID if set, else TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID.
+Sends to TELEGRAM_DAILY_BOT_TOKEN / TELEGRAM_DAILY_CHAT_ID if set, else TELEGRAM_REPORT_*, else TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID.
 Saved to trading/data/daily_report/<day>.md.
 """
 from __future__ import annotations
@@ -91,7 +91,7 @@ def main():
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     (out / f"{day.isoformat()}.md").write_text("```\n" + text + "\n```\n")
     if a.send:
-        send_telegram(text)
+        send_telegram(text, kind="daily")
 
 
 if __name__ == "__main__":

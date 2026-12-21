@@ -44,4 +44,11 @@ after a strategy changes, then commit it:
     40 15 * * 1-5 cd /trading-app && /trading-app/venv/bin/python3 -m trading.weekly_check.daily --send >> /trading-app/trading/logs/daily_report.log 2>&1
     40 23 * * 1-5 cd /trading-app && /trading-app/venv/bin/python3 -m trading.weekly_check.daily --send >> /trading-app/trading/logs/daily_report.log 2>&1
 
-The bot and chat come from `trading/.env`: `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`. Set `TELEGRAM_REPORT_BOT_TOKEN` / `TELEGRAM_REPORT_CHAT_ID` to send the daily and weekly reports to a different bot or chat. NEP/SEP forward every log line to Telegram only if `TELEGRAM_FORWARD_LOGS=true` (off by default). Every send prints `[TELEGRAM] sent` or `[TELEGRAM] failed: <reason>`.
+The bots and chats come from `trading/.env`. Each report picks the first one set:
+
+| Report | 1st | 2nd | 3rd |
+|---|---|---|---|
+| Weekly check (`check.py`) | `TELEGRAM_WEEKLY_BOT_TOKEN` / `TELEGRAM_WEEKLY_CHAT_ID` | `TELEGRAM_REPORT_BOT_TOKEN` / `TELEGRAM_REPORT_CHAT_ID` | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` |
+| Daily summary (`daily.py`) | `TELEGRAM_DAILY_BOT_TOKEN` / `TELEGRAM_DAILY_CHAT_ID` | `TELEGRAM_REPORT_BOT_TOKEN` / `TELEGRAM_REPORT_CHAT_ID` | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` |
+
+Two bots (@samir_weekly_algo_reports_bot, @samir_Daily_algo_reports_bot): set the WEEKLY_* and DAILY_* pairs. Send `/start` to each bot once first, or Telegram answers `chat not found`. NEP/SEP forward every log line to Telegram only if `TELEGRAM_FORWARD_LOGS=true` (off by default). Every send prints `[TELEGRAM] sent` or `[TELEGRAM] failed: <reason>`.

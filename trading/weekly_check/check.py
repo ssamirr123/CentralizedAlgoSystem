@@ -307,15 +307,17 @@ def _env(name: str) -> str:
     return ""
 
 
-def _report_target() -> tuple[str, str]:
-    """Reports go to TELEGRAM_REPORT_BOT_TOKEN / TELEGRAM_REPORT_CHAT_ID if set (a separate bot or chat),
-    else to TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID."""
-    return (_env("TELEGRAM_REPORT_BOT_TOKEN") or _env("TELEGRAM_BOT_TOKEN"),
-            _env("TELEGRAM_REPORT_CHAT_ID") or _env("TELEGRAM_CHAT_ID"))
+def _report_target(kind: str = "weekly") -> tuple[str, str]:
+    """Where a report goes. kind "weekly" (check.py) or "daily" (daily.py).
+    First match wins: TELEGRAM_WEEKLY_* / TELEGRAM_DAILY_* (each report its own bot or chat),
+    then TELEGRAM_REPORT_* (one bot or chat for both reports), then the algos' TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID."""
+    k = "DAILY" if kind == "daily" else "WEEKLY"
+    return (_env(f"TELEGRAM_{k}_BOT_TOKEN") or _env("TELEGRAM_REPORT_BOT_TOKEN") or _env("TELEGRAM_BOT_TOKEN"),
+            _env(f"TELEGRAM_{k}_CHAT_ID") or _env("TELEGRAM_REPORT_CHAT_ID") or _env("TELEGRAM_CHAT_ID"))
 
 
-def send_telegram(text: str) -> bool:
-    token, chat = _report_target()
+def send_telegram(text: str, kind: str = "weekly") -> bool:
+    token, chat = _report_target(kind)
     if not (token and chat):
         print("[TELEGRAM] not configured (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID in trading/.env) - report saved only")
         return False
@@ -334,7 +336,7 @@ def send_telegram(text: str) -> bool:
             ok = False
             print(f"[TELEGRAM] failed: {type(e).__name__}")
     if ok:
-        print("[TELEGRAM] sent")
+        print(f"[TELEGRAM] sent ({kind})")
     return ok
 
 
@@ -354,7 +356,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{we.isoformat()}.md").write_text("```\n" + text + "\n```\n")
     if a.send:
-        send_telegram(text)
+        send_telegram(text, kind="weekly")
 
 
 if __name__ == "__main__":
