@@ -103,6 +103,27 @@ def is_process_running(pid: int) -> bool:
     return True
 
 
+def pid_belongs_to_algo(pid: int, algo_name: str, proc_root: str = "/proc") -> bool:
+    """Guard against PID reuse: after a reboot a stale PID file can name a
+    PID that now belongs to an unrelated process. Where the OS exposes a
+    command line (Linux /proc) require that it mentions ``algo_name``;
+    where it cannot be read (Windows, macOS, permissions) fall back to True
+    so behaviour there is unchanged."""
+    try:
+        with open(f"{proc_root}/{pid}/cmdline", "rb") as fh:
+            cmdline = fh.read().replace(b"\x00", b" ").decode("utf-8", "replace")
+    except OSError:
+        return True
+    if not cmdline.strip():
+        return True
+    return algo_name in cmdline
+
+
+def is_algo_process_running(pid: int, algo_name: str) -> bool:
+    """Alive AND (where verifiable) actually this algo's process."""
+    return is_process_running(pid) and pid_belongs_to_algo(pid, algo_name)
+
+
 def _is_process_running_windows(pid: int) -> bool:
     # os.kill(pid, 0) is NOT a safe existence check on Windows: signal value
     # 0 is signal.CTRL_C_EVENT, so it actually attempts to deliver Ctrl+C
