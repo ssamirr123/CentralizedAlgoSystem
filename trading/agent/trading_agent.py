@@ -49,6 +49,7 @@ if __package__ in {None, ""}:
 
 from trading.common.utils import (
     clear_stop_flag,
+    is_algo_process_running,
     is_process_running,
     read_pid_file,
     remove_pid_file,
@@ -116,7 +117,7 @@ def _algo_log_path(algo_name: str) -> Path:
 
 def _current_pid_if_alive(algo_name: str) -> int | None:
     pid = read_pid_file(algo_name)
-    if pid is not None and is_process_running(pid):
+    if pid is not None and is_algo_process_running(pid, algo_name):
         return pid
     return None
 
@@ -202,7 +203,7 @@ def _start_algo_locked(algo_name: str) -> dict:
     child_pid: int | None = None
     while time.monotonic() < deadline:
         child_pid = read_pid_file(algo_name)
-        if child_pid is not None and is_process_running(child_pid):
+        if child_pid is not None and is_algo_process_running(child_pid, algo_name):
             break
         child_pid = None
         if proc.poll() is not None:
@@ -246,7 +247,7 @@ def _start_algo_locked(algo_name: str) -> dict:
 
 def stop_algo(algo_name: str, timeout: float = STOP_GRACE_TIMEOUT_SECONDS) -> dict:
     pid = read_pid_file(algo_name)
-    if pid is None or not is_process_running(pid):
+    if pid is None or not is_algo_process_running(pid, algo_name):
         remove_pid_file(algo_name)
         _write_state(algo_name, status="STOPPED", pid=None, last_command="STOP_ALGO", stopped_at=_now_iso())
         return {"algo": algo_name, "status": "STOPPED", "pid": None, "message": "was not running"}
@@ -263,10 +264,10 @@ def stop_algo(algo_name: str, timeout: float = STOP_GRACE_TIMEOUT_SECONDS) -> di
 
     deadline = time.monotonic() + timeout
     forced = False
-    while is_process_running(pid) and time.monotonic() < deadline:
+    while is_algo_process_running(pid, algo_name) and time.monotonic() < deadline:
         time.sleep(0.5)
 
-    if is_process_running(pid):
+    if is_algo_process_running(pid, algo_name):
         # Still alive after the grace period — either it's genuinely stuck
         # (blocked in a long synchronous call, broker hang, etc.) or never
         # got a chance to check the flag. Force-kill as the safety net so
@@ -280,7 +281,7 @@ def stop_algo(algo_name: str, timeout: float = STOP_GRACE_TIMEOUT_SECONDS) -> di
         except OSError:
             pass
         deadline = time.monotonic() + 5.0
-        while is_process_running(pid) and time.monotonic() < deadline:
+        while is_algo_process_running(pid, algo_name) and time.monotonic() < deadline:
             time.sleep(0.2)
 
     remove_pid_file(algo_name)
@@ -322,7 +323,7 @@ def status(algo_name: str) -> dict:
     state = _read_state(algo_name)
     pid = read_pid_file(algo_name)
 
-    if pid is not None and is_process_running(pid):
+    if pid is not None and is_algo_process_running(pid, algo_name):
         if state.get("status") != "RUNNING" or state.get("pid") != pid:
             state = _write_state(algo_name, status="RUNNING", pid=pid)
         return {
@@ -432,7 +433,7 @@ def update_algo(algo_name: str) -> dict:
         raise AlgoNotFoundError(f"Invalid algo name '{algo_name}'.")
 
     pid = read_pid_file(algo_name)
-    if pid is not None and is_process_running(pid):
+    if pid is not None and is_algo_process_running(pid, algo_name):
         return {
             "algo": algo_name,
             "updated": False,
