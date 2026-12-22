@@ -1,4 +1,4 @@
-"""Live GOLDM ticks (Angel One SmartWebSocketV2, MCX = exchange type 5) -> 1-minute OHLC bars; REST LTP polling when the socket is quiet."""
+"""Live GOLDM / SILVERM ticks (Angel One SmartWebSocketV2, MCX = exchange type 5) -> 1-minute OHLC bars; REST LTP polling when the socket is quiet."""
 from __future__ import annotations
 
 import threading
@@ -14,54 +14,67 @@ except Exception:            # pacing is best effort
         return 0.0
 
 _lock = threading.Lock()
-_tok = {"token": None, "symbol": None}
-_bars: dict[datetime, list] = {}          # minute start -> [o, h, l, c]
-_last_tick = 0.0
+_tok = {"token": None, "symbol": None}    # first instrument (the default for note/completed/last_price)
+_syms: dict[str, str] = {}                # token -> trading symbol, every subscribed instrument
+_all_bars: dict[str, dict] = {}           # token -> {minute start -> [o, h, l, c]}
+_bars: dict[datetime, list] = {}          # the first instrument's bars (same object as _all_bars[first token])
+_tick_at: dict[str, float] = {}           # token -> time of its last tick
+_last_tick = 0.0                          # any instrument (socket-level watchdog)
 _sws = None
 
 
-def note(px: float, now: datetime | None = None):
+def _book(token):
+    if token is None or str(token) == _tok["token"]:
+        return _bars
+    return _all_bars.setdefault(str(token), {})
+
+
+def note(px: float, now: datetime | None = None, token: str | None = None):
     now = now or datetime.now()
     m = now.replace(second=0, microsecond=0)
     with _lock:
-        b = _bars.get(m)
-        if b is None: _bars[m] = [px, px, px, px]
+        bars = _book(token)
+        b = bars.get(m)
+        if b is None: bars[m] = [px, px, px, px]
         else: b[1] = max(b[1], px); b[2] = min(b[2], px); b[3] = px
 
 
-def completed(after: datetime | None, now: datetime | None = None) -> list[tuple[datetime, float, float, float, float]]:
-    """Bars whose minute has finished and that are later than `after`, oldest first."""
+def completed(after: datetime | None, now: datetime | None = None, token: str | None = None) -> list[tuple[datetime, float, float, float, float]]:
+    """Bars whose minute has finished and that are later than `after`, oldest first (one instrument: `token`, default the first)."""
     cur = (now or datetime.now()).replace(second=0, microsecond=0)
     with _lock:
-        ks = sorted(k for k in _bars if k < cur and (after is None or k > after))
-        out = [(k, *_bars[k]) for k in ks]
-        for k in [k for k in _bars if k < cur and (after is None or k <= after)]:
-            del _bars[k]
+        bars = _book(token)
+        ks = sorted(k for k in bars if k < cur and (after is None or k > after))
+        out = [(k, *bars[k]) for k in ks]
+        for k in [k for k in bars if k < cur and (after is None or k <= after)]:
+            del bars[k]
     return out
 
 
-def last_price():
+def last_price(token: str | None = None):
     with _lock:
-        if not _bars: return None
-        return _bars[max(_bars)][3]
+        bars = _book(token)
+        if not bars: return None
+        return bars[max(bars)][3]
 
 
 def _on_data(wsapp, message):
     global _last_tick
     try:
-        if str(message.get("token")) == _tok["token"]:
-            now = time.time()
-            if _last_tick and now - _last_tick > 30:
-                print(f"[WS] feed gap {now - _last_tick:.0f}s - ticks resumed (REST polled meanwhile)")
-            note(message["last_traded_price"] / 100.0); _last_tick = now
+        tok = str(message.get("token"))
+        if tok in _syms:
+            now = time.time(); prev = _tick_at.get(tok, 0.0)
+            if prev and now - prev > 30:
+                print(f"[WS] feed gap {now - prev:.0f}s on {_syms[tok]} - ticks resumed (REST polled meanwhile)")
+            note(message["last_traded_price"] / 100.0, token=tok); _tick_at[tok] = now; _last_tick = now
     except Exception as e:
         print(f"[WS ERROR] on_data: {e}")
 
 
 def _on_open(wsapp):
-    print(f"[WS] socket open - subscribing {_tok['symbol']}")
+    print(f"[WS] socket open - subscribing {', '.join(_syms.values())}")
     try:
-        _sws.subscribe("gold", 1, [{"exchangeType": config.WS_EXCH_TYPE, "tokens": [_tok["token"]]}])
+        _sws.subscribe("mcx_trend", 1, [{"exchangeType": config.WS_EXCH_TYPE, "tokens": list(_syms)}])
     except Exception as e:
         print(f"[WS] subscribe failed: {e}")
 
@@ -124,18 +137,30 @@ def connect():
 
 
 def rest_poll():
-    """When no tick has arrived for 10 s, poll the REST LTP every 2 s into the same bars (daemon thread)."""
+    """For each instrument with no tick for 10 s, poll the REST LTP every 2 s into its bars (daemon thread)."""
     while not config.kill_switch:
-        if _tok["token"] and config.objconn is not None and time.time() - _last_tick > 10:
-            try:
-                _angel_wait("quote")
-                note(float(config.objconn.ltpData(config.EXCH, _tok["symbol"], _tok["token"])["data"]["ltp"]))
-            except Exception as e:
-                print(f"[WS] REST LTP failed: {e}")
+        for tok, sym in list(_syms.items()):
+            if config.objconn is not None and time.time() - _tick_at.get(tok, 0.0) > 10:
+                try:
+                    _angel_wait("quote")
+                    note(float(config.objconn.ltpData(config.EXCH, sym, tok)["data"]["ltp"]), token=tok)
+                except Exception as e:
+                    print(f"[WS] REST LTP failed ({sym}): {e}")
         time.sleep(2)
 
 
-def start(symbol: str, token: str):
-    _tok.update(symbol=symbol, token=str(token))
+def register(symbol: str, token: str):
+    """Add an instrument to the feed (call before start())."""
+    token = str(token)
+    with _lock:
+        if _tok["token"] is None:
+            _tok.update(symbol=symbol, token=token); _all_bars[token] = _bars
+        _all_bars.setdefault(token, {}); _syms[token] = symbol
+
+
+def start(symbol: str | None = None, token: str | None = None):
+    """Start the socket + REST poller for every registered instrument (or just symbol/token, as before)."""
+    if symbol is not None and token is not None:
+        register(symbol, token)
     threading.Thread(target=connect, daemon=True).start()
     threading.Thread(target=rest_poll, daemon=True).start()

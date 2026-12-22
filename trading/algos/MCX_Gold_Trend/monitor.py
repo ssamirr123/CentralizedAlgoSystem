@@ -38,7 +38,7 @@ def start():
 def _loop():
     while _agent is not None:
         try:
-            _agent.update_metrics(status="RUNNING", pnl=round(day_pnl, 2), trading_mode="PAPER" if config.DRY_RUN else "LIVE", running_lots=config.LOTS)
+            _agent.update_metrics(status="RUNNING", pnl=round(day_pnl, 2), trading_mode="PAPER" if config.DRY_RUN else "LIVE", running_lots=getattr(config, "TOTAL_LOTS", config.LOTS))
             if report_daily_pnl: report_daily_pnl(_URL, _KEY, _NAME, _SERVER, pnl=round(realised, 2), trade_count=trades)
         except Exception as e:
             print(f"[MONITOR] report ignored error: {e}")
@@ -49,7 +49,7 @@ def stop(status="STOPPED"):
     global _agent
     if _agent is None: return
     try:
-        _agent.update_metrics(status=status, pnl=round(day_pnl, 2), trading_mode="PAPER" if config.DRY_RUN else "LIVE", running_lots=config.LOTS)
+        _agent.update_metrics(status=status, pnl=round(day_pnl, 2), trading_mode="PAPER" if config.DRY_RUN else "LIVE", running_lots=getattr(config, "TOTAL_LOTS", config.LOTS))
         if report_daily_pnl: report_daily_pnl(_URL, _KEY, _NAME, _SERVER, pnl=round(realised, 2), trade_count=trades)
         _agent.stop()
     except Exception as e:

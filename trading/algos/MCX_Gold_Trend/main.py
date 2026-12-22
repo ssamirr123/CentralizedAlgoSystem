@@ -1,7 +1,7 @@
 """
 MCX_Gold_Trend entry point (paper only). Start before 09:00 on MCX trading days; it stops after the MCX close.
-Flow: login -> pick the GOLDM contract -> rebuild RSI/ATR from ~30 days of 1-minute history -> trade the live
-1-minute bars with core.GoldTrendCore -> flat at 23:30 -> P&L report -> exit.
+Flow: login -> pick the GOLDM (and SILVERM) contract -> rebuild RSI/ATR from ~45 days of 1-minute history -> trade
+each instrument's live 1-minute bars with its own core.GoldTrendCore -> flat at 23:30 -> P&L report -> exit.
 """
 import os
 import sys
@@ -80,103 +80,135 @@ def history(sym_token: str, days: int):
     return sorted(set(out))
 
 
+class Leg:
+    """One traded instrument: its contract, core, and bookkeeping."""
+
+    def __init__(self, ins: dict, exp, sym: str, tok: str):
+        self.key, self.name, self.strategy = ins["key"], ins["name"], ins["strategy"]
+        self.mult, self.lots = ins["mult"], ins["lots"]
+        self.exp, self.sym, self.tok = exp, sym, str(tok)
+        self.core = GoldTrendCore(ws=config.WINDOW_START, we=config.WINDOW_END, rsi_n=config.RSI_N, atr_n=config.ATR_N,
+                                  up=config.RSI_UP, dn=config.RSI_DN, rnd=config.ROUND, tick=ins["tick"],
+                                  warmup_bars=config.WARMUP_BARS)
+        self.last_bar = None
+        self.ts_prev = None
+        self.eow_done = False
+
+    def mtm(self) -> float:
+        lp = feed.last_price(self.tok); p = self.core.pos
+        return (lp - p["entry"]) * p["dir"] * self.mult * self.lots if (p and lp) else 0.0
+
+
 def load_state():
+    """{key: {contract, last_bar, pend, pos}} for today; the pre-silver flat format is read as the gold leg."""
     try:
-        with open(config.STATE_FILE) as fh: return json.load(fh)
+        with open(config.STATE_FILE) as fh:
+            st = json.load(fh)
     except Exception:
         return {}
+    if st.get("day") != date.today().isoformat():
+        return {}
+    if "legs" in st:
+        return st["legs"] or {}
+    return {"gold": {k: st.get(k) for k in ("contract", "last_bar", "pend", "pos")}}
 
 
-def save_state(core, contract, last_bar):
+def save_state(legs):
     try:
         os.makedirs(config.RUNTIME_DIR, exist_ok=True)
         tmp = f"{config.STATE_FILE}.tmp"
         with open(tmp, "w") as fh:
-            json.dump({"day": date.today().isoformat(), "contract": contract, "last_bar": last_bar.isoformat() if last_bar else None,
-                       "pend": core.pend, "pos": core.pos}, fh)
+            json.dump({"day": date.today().isoformat(),
+                       "legs": {l.key: {"contract": l.sym, "last_bar": l.last_bar.isoformat() if l.last_bar else None,
+                                        "pend": l.core.pend, "pos": l.core.pos} for l in legs}}, fh)
         os.replace(tmp, config.STATE_FILE)
     except Exception as e:
         print(f"[WARNING] state save failed: {e}")
 
 
 def report():
-    t = date.today()
-    print("[REPORT] " + journal.format_summary(journal.summary(t.isoformat(), t.isoformat()), f"P&L by strategy {t} ({'PAPER' if config.DRY_RUN else 'LIVE'})"))
-    print("[REPORT] " + journal.format_summary(journal.summary(t.replace(day=1).isoformat(), t.isoformat()), f"P&L by strategy {t:%B %Y} (month to date)"))
+    t = date.today(); names = [i["strategy"] for i in config.INSTRUMENTS]
+    print("[REPORT] " + journal.format_summary(journal.summary(t.isoformat(), t.isoformat()), f"P&L by strategy {t} ({'PAPER' if config.DRY_RUN else 'LIVE'})", names))
+    print("[REPORT] " + journal.format_summary(journal.summary(t.replace(day=1).isoformat(), t.isoformat()), f"P&L by strategy {t:%B %Y} (month to date)", names))
 
 
-def log_fill(kind, why, sym, side, ref, fill):
+def log_fill(leg, kind, why, side, ref, fill):
     """Paper: ref = the level the rules use, signal = live LTP when we acted, fill = the simulated fill."""
     if fill_log is not None:
-        fill_log.record(config.RUNTIME_DIR, config.ALGO_NAME, "PAPER" if config.DRY_RUN else "LIVE", "gold_trend", kind, why,
-                        sym, side, config.LOTS * config.MULT, signal_px=feed.last_price(), fill_px=fill, ref_px=ref)
+        fill_log.record(config.RUNTIME_DIR, config.ALGO_NAME, "PAPER" if config.DRY_RUN else "LIVE", leg.strategy, kind, why,
+                        leg.sym, side, leg.lots * leg.mult, signal_px=feed.last_price(leg.tok), fill_px=fill, ref_px=ref)
 
 
-def handle(ev, sym, ts_prev):
-    t = ev["type"]; side = {1: "LONG", -1: "SHORT"}.get(ev.get("dir"), "")
+def handle(ev, leg):
+    t = ev["type"]; side = {1: "LONG", -1: "SHORT"}.get(ev.get("dir"), ""); tag = f"[{leg.name}]"
     if t == "PENDING":
-        print(f"[SIGNAL] {side} setup (RSI {ev['rsi']}, ATR {ev['atr']}) -> entry order {ev['level']:.0f}, R {ev['R']:.0f}")
+        print(f"[SIGNAL] {tag} {side} setup (RSI {ev['rsi']}, ATR {ev['atr']}) -> entry order {ev['level']:.0f}, R {ev['R']:.0f}")
     elif t == "CANCEL":
-        print(f"[CANCEL] pending entry cancelled ({ev['reason']})")
+        print(f"[CANCEL] {tag} pending entry cancelled ({ev['reason']})")
     elif t == "ENTRY":
-        log_fill("ENTRY", "BREAKOUT", sym, "BUY" if ev["dir"] == 1 else "SELL", ev["price"], ev["price"])
-        print(f"[DRY RUN] [ENTRY] {side} {config.LOTS} lot {sym} @ {ev['price']:.0f} stop {ev['stop']:.0f} (R {ev['R']:.0f})")
+        log_fill(leg, "ENTRY", "BREAKOUT", "BUY" if ev["dir"] == 1 else "SELL", ev["price"], ev["price"])
+        print(f"[DRY RUN] [ENTRY] {side} {leg.lots} lot {leg.sym} @ {ev['price']:.0f} stop {ev['stop']:.0f} (R {ev['R']:.0f})")
     elif t == "LADDER":
-        print(f"[LADDER] {ev['k']}R reached -> stop {ev['stop']:.0f}")
+        print(f"[LADDER] {tag} {ev['k']}R reached -> stop {ev['stop']:.0f}")
     elif t == "EXIT":
-        when = (ts_prev if ev.get("at_prev_bar") and ts_prev else datetime.fromisoformat(ev["ts"])).isoformat(timespec="minutes")
-        net = journal.record(sym, ev, when)
-        log_fill("EXIT", ev["why"], sym, "SELL" if ev["dir"] == 1 else "BUY", ev["price"], ev["price"])
-        print(f"[DRY RUN] [EXIT] {side} {sym} {ev['why']} @ {ev['price']:.0f} (entry {ev['entry']:.0f}) net Rs {net:,.0f}")
+        when = (leg.ts_prev if ev.get("at_prev_bar") and leg.ts_prev else datetime.fromisoformat(ev["ts"])).isoformat(timespec="minutes")
+        net = journal.record(leg.sym, ev, when, strategy=leg.strategy, mult=leg.mult, lots=leg.lots)
+        log_fill(leg, "EXIT", ev["why"], "SELL" if ev["dir"] == 1 else "BUY", ev["price"], ev["price"])
+        print(f"[DRY RUN] [EXIT] {side} {leg.sym} {ev['why']} @ {ev['price']:.0f} (entry {ev['entry']:.0f}) net Rs {net:,.0f}")
 
 
 def main():
     if not config.DRY_RUN:
         print("[STARTUP] GOLD_LIVE=true is not supported yet - this algo is paper-only until live order handling is built. Exiting.")
         return 1
-    print(f"[STARTUP] {config.ALGO_NAME} | {config.SYMBOL_NAME} {config.LOTS} lot | window {config.WINDOW_START // 60:02d}:{config.WINDOW_START % 60:02d}-"
+    names = " + ".join(f"{i['name']} {i['lots']} lot" for i in config.INSTRUMENTS)
+    print(f"[STARTUP] {config.ALGO_NAME} | {names} | window {config.WINDOW_START // 60:02d}:{config.WINDOW_START % 60:02d}-"
           f"{config.WINDOW_END // 60:02d}:{config.WINDOW_END % 60:02d} | DRY_RUN={config.DRY_RUN}")
     monitor.start()
     config.objconn = login()
     while config.objconn is None:
         print("[STARTUP] no broker session - retrying in 10s"); time.sleep(10); config.objconn = login()
-    pick = instruments.pick(instruments.gold_futures())
-    if pick is None:
-        print("[ERROR] no GOLDM future found in the scrip master - exiting"); return 1
-    exp, sym, tok = pick
-    print(f"[INSTR] trading {sym} (token {tok}, expiry {exp}, roll when <= {config.ROLL_DAYS} days left)")
-    feed.start(sym, tok)
-    core = GoldTrendCore(ws=config.WINDOW_START, we=config.WINDOW_END, rsi_n=config.RSI_N, atr_n=config.ATR_N, up=config.RSI_UP,
-                         dn=config.RSI_DN, rnd=config.ROUND, tick=config.TICK, warmup_bars=config.WARMUP_BARS)
+    from trading.common.scrip_master import load_scrip_master
+    rows = load_scrip_master()
+    legs = []
+    for ins in config.INSTRUMENTS:
+        pick = instruments.pick(instruments.futures(ins["name"], rows))
+        if pick is None:
+            print(f"[ERROR] no {ins['name']} future found in the scrip master - skipping it"); continue
+        exp, sym, tok = pick
+        print(f"[INSTR] trading {sym} (token {tok}, expiry {exp}, roll when <= {config.ROLL_DAYS} days left)")
+        legs.append(Leg(ins, exp, sym, tok)); feed.register(sym, tok)
+    if not legs:
+        print("[ERROR] no MCX future to trade - exiting"); return 1
+    feed.start()
     # ---- warm-up: indicators from history (no trading), then restore today's open position / pending order ----
-    core.trading = False
-    hist = history(tok, config.HISTORY_DAYS)
-    for b in hist: core.on_bar(*b)
-    core.trading = True
-    last_bar = hist[-1][0] if hist else None
-    print(f"[WARMUP] {len(hist)} 1-min bars, {core.nh} hourly candles, RSI {core.rsi if core.rsi is None else round(core.rsi, 1)}, "
-          f"ATR {core.atr if core.atr is None else round(core.atr, 1)}" + ("" if core.nh > config.WARMUP_BARS else " - NOT enough history yet: signals start later"))
     st = load_state()
-    if st.get("day") == date.today().isoformat() and st.get("contract") == sym:
-        core.restore(st.get("pend"), st.get("pos"))
-        if core.pos: print(f"[STATE] resumed open position {core.pos}")
-        if core.pend: print(f"[STATE] resumed pending {'LONG' if core.pend['dir'] == 1 else 'SHORT'} entry at {core.pend['level']:.0f}, R {core.pend['R']:.0f}")
-    ts_prev = last_bar; eow_done = False
+    for leg in legs:
+        core = leg.core; core.trading = False
+        hist = history(leg.tok, config.HISTORY_DAYS)
+        for b in hist: core.on_bar(*b)
+        core.trading = True
+        leg.ts_prev = leg.last_bar = hist[-1][0] if hist else None
+        print(f"[WARMUP] {leg.name}: {len(hist)} 1-min bars, {core.nh} hourly candles, RSI {core.rsi if core.rsi is None else round(core.rsi, 1)}, "
+              f"ATR {core.atr if core.atr is None else round(core.atr, 1)}" + ("" if core.nh > config.WARMUP_BARS else " - NOT enough history yet: signals start later"))
+        s = st.get(leg.key) or {}
+        if s.get("contract") == leg.sym:
+            core.restore(s.get("pend"), s.get("pos"))
+            if core.pos: print(f"[STATE] {leg.name} resumed open position {core.pos}")
+            if core.pend: print(f"[STATE] {leg.name} resumed pending {'LONG' if core.pend['dir'] == 1 else 'SHORT'} entry at {core.pend['level']:.0f}, R {core.pend['R']:.0f}")
     while not config.kill_switch:
-        now = datetime.now()
-        for b in feed.completed(last_bar, now):
-            for ev in core.on_bar(*b): handle(ev, sym, ts_prev)
-            ts_prev = last_bar = b[0]
-        tod = now.hour * 60 + now.minute
-        if not eow_done and tod >= config.WINDOW_END and (core.pos or core.pend):
-            for ev in core.force_window_end(now): handle(ev, sym, ts_prev)
-            eow_done = True
-        lp = feed.last_price()
-        mtm = ((lp - core.pos["entry"]) * core.pos["dir"] * config.MULT * config.LOTS) if (core.pos and lp) else 0.0
+        now = datetime.now(); tod = now.hour * 60 + now.minute
+        for leg in legs:
+            for b in feed.completed(leg.last_bar, now, leg.tok):
+                for ev in leg.core.on_bar(*b): handle(ev, leg)
+                leg.ts_prev = leg.last_bar = b[0]
+            if not leg.eow_done and tod >= config.WINDOW_END and (leg.core.pos or leg.core.pend):
+                for ev in leg.core.force_window_end(now): handle(ev, leg)
+                leg.eow_done = True
         today_s = journal.summary(date.today().isoformat(), date.today().isoformat())
         monitor.realised, monitor.trades = today_s["net"], today_s["trades"]
-        monitor.day_pnl = mtm                  # Live P&L = open position only; realised -> Day P&L
-        save_state(core, sym, last_bar)
+        monitor.day_pnl = sum(l.mtm() for l in legs)   # Live P&L = open positions only; realised -> Day P&L
+        save_state(legs)
         if (now.hour, now.minute) >= config.SESSION_END:
             print("[STARTUP] STRATEGY STOPPED - after the MCX close, stopping for the day"); report(); break
         if is_stop_requested(config.ALGO_NAME):

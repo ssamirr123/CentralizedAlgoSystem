@@ -150,6 +150,49 @@ def test_journal_records_net_after_charges(gold):
     assert "gold_trend" in j.format_summary(s, "x")
 
 
+def test_silver_leg_on_by_default_and_switchable(gold, monkeypatch):
+    keys = {i["key"]: i for i in gold.INSTRUMENTS}
+    assert set(keys) == {"gold", "silver"} and gold.TOTAL_LOTS == 2
+    assert keys["gold"]["mult"] == 10 and keys["gold"]["strategy"] == "gold_trend"
+    assert keys["silver"]["name"] == "SILVERM" and keys["silver"]["mult"] == 5 and keys["silver"]["strategy"] == "silver_trend"
+    monkeypatch.setenv("MCX_SILVER_ENABLED", "false"); _purge(); cfg = importlib.import_module("config")
+    assert [i["key"] for i in cfg.INSTRUMENTS] == ["gold"] and cfg.DRY_RUN is True
+
+
+def test_futures_filter_by_name(gold):
+    ins = importlib.import_module("instruments")
+    rows = [dict(exch_seg="MCX", name="GOLDM", instrumenttype="FUTCOM", expiry="05JAN2027", symbol="GOLDM05JAN27FUT", token="1"),
+            dict(exch_seg="MCX", name="SILVERM", instrumenttype="FUTCOM", expiry="26FEB2027", symbol="SILVERM26FEB27FUT", token="2"),
+            dict(exch_seg="MCX", name="SILVERM", instrumenttype="OPTFUT", expiry="26FEB2027", symbol="X", token="3")]
+    assert [f[1] for f in ins.futures("SILVERM", rows)] == ["SILVERM26FEB27FUT"]
+    assert [f[1] for f in ins.futures(None, rows)] == ["GOLDM05JAN27FUT"]
+
+
+def test_journal_silver_uses_its_own_multiplier_and_strategy(gold):
+    j = importlib.import_module("journal")
+    j.record("GOLDM05JAN27FUT", dict(dir=1, entry=125000.0, price=125500.0, why="TRAIL1", entry_ts="2026-12-14T10:05:00"), "2026-12-14T14:00")
+    j.record("SILVERM26FEB27FUT", dict(dir=-1, entry=150000.0, price=149000.0, why="EOW", entry_ts="2026-12-14T11:05:00"), "2026-12-14T23:29",
+             strategy="silver_trend", mult=5, lots=1)
+    s = j.summary("2026-12-14", "2026-12-14")
+    assert s["trades"] == 2 and s["by"]["silver_trend"]["gross"] == pytest.approx(5000.0)       # 1000 pts x 5
+    assert s["by"]["gold_trend"]["gross"] == pytest.approx(5000.0)                                # 500 pts x 10
+    assert j.summary(strategy="silver_trend")["trades"] == 1
+    txt = j.format_summary(s, "x", ["gold_trend", "silver_trend"])
+    assert "silver_trend" in txt and "TOTAL" in txt
+    assert 100 < s["by"]["silver_trend"]["charges"] < 300
+
+
+def test_feed_keeps_each_instruments_bars_apart(gold):
+    feed = importlib.import_module("feed")
+    feed.register("GOLDM05JAN27FUT", "1"); feed.register("SILVERM26FEB27FUT", "2")
+    t = datetime(2026, 12, 14, 10, 0)
+    feed.note(125000.0, t, token="1"); feed.note(150000.0, t, token="2"); feed.note(150050.0, t.replace(second=30), token="2")
+    assert feed.last_price("1") == 125000.0 and feed.last_price("2") == 150050.0 and feed.last_price() == 125000.0
+    nxt = t + timedelta(minutes=1)
+    assert feed.completed(None, nxt, "2") == [(t, 150000.0, 150050.0, 150000.0, 150050.0)]
+    assert feed.completed(None, nxt, "1") == [(t, 125000.0, 125000.0, 125000.0, 125000.0)]
+
+
 DATA = Path.home() / "mnt" / "Obsidian" / "data" / "GOLDM_Options_&_Futures_Data"
 BT = Path.home() / "mnt" / "Obsidian" / "COMMODITY" / "MCX_C5_RESEARCH" / "results" / "m6_GOLDM_W3.csv"
 
