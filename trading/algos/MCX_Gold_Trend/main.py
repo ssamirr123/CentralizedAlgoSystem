@@ -58,6 +58,11 @@ def login():
     return None
 
 
+HISTORY_BACKOFF = (3, 6, 12, 20, 30, 30)   # seconds between getCandleData retries (Angel's "exceeding access rate"
+                                          # lasts several seconds when NEP/SEP/Gold all start at 09:00)
+REWARM_EVERY = 300                         # if the warm-up came up short, fetch the history again this often (seconds)
+
+
 def history(sym_token: str, days: int):
     """1-minute bars of the trading contract for the last `days` calendar days (Angel allows 30 days per call)."""
     out, end = [], datetime.now()
@@ -65,7 +70,8 @@ def history(sym_token: str, days: int):
     frm = start
     while frm < end:
         to = min(frm + timedelta(days=25), end)
-        for attempt in range(1, 4):
+        n = len(HISTORY_BACKOFF) + 1
+        for attempt in range(1, n + 1):
             try:
                 _angel_wait("history")
                 r = config.objconn.getCandleData({"exchange": config.EXCH, "symboltoken": sym_token, "interval": "ONE_MINUTE",
@@ -75,7 +81,11 @@ def history(sym_token: str, days: int):
                     out.append((ts, float(row[1]), float(row[2]), float(row[3]), float(row[4])))
                 break
             except Exception as e:
-                print(f"[API RETRY] getCandleData {attempt}/3: {e}"); time.sleep(2 * attempt)
+                print(f"[API RETRY] getCandleData {attempt}/{n}: {e}")
+                if attempt == n:
+                    print(f"[WARNING] history {frm:%d %b}-{to:%d %b} not received - warm-up will be short (retried in {REWARM_EVERY // 60} min)")
+                else:
+                    time.sleep(HISTORY_BACKOFF[attempt - 1])
         frm = to; time.sleep(1.2)
     return sorted(set(out))
 
@@ -84,15 +94,38 @@ class Leg:
     """One traded instrument: its contract, core, and bookkeeping."""
 
     def __init__(self, ins: dict, exp, sym: str, tok: str):
+        self.ins = ins
         self.key, self.name, self.strategy = ins["key"], ins["name"], ins["strategy"]
         self.mult, self.lots = ins["mult"], ins["lots"]
         self.exp, self.sym, self.tok = exp, sym, str(tok)
-        self.core = GoldTrendCore(ws=config.WINDOW_START, we=config.WINDOW_END, rsi_n=config.RSI_N, atr_n=config.ATR_N,
-                                  up=config.RSI_UP, dn=config.RSI_DN, rnd=config.ROUND, tick=ins["tick"],
-                                  warmup_bars=config.WARMUP_BARS)
+        self.core = self.new_core()
+        self.warm_at = 0.0                 # time.time() of the last warm-up
         self.last_bar = None
         self.ts_prev = None
         self.eow_done = False
+
+    def new_core(self):
+        return GoldTrendCore(ws=config.WINDOW_START, we=config.WINDOW_END, rsi_n=config.RSI_N, atr_n=config.ATR_N,
+                             up=config.RSI_UP, dn=config.RSI_DN, rnd=config.ROUND, tick=self.ins["tick"],
+                             warmup_bars=config.WARMUP_BARS)
+
+    @property
+    def warm(self) -> bool:
+        return self.core.nh > config.WARMUP_BARS
+
+    def warm_up(self, fetch=None):
+        """Fresh core from the last HISTORY_DAYS of 1-minute history (no trading during it)."""
+        fetch = fetch or history
+        core = self.new_core(); core.trading = False
+        hist = fetch(self.tok, config.HISTORY_DAYS)
+        for b in hist: core.on_bar(*b)
+        core.trading = True
+        self.core = core; self.warm_at = time.time()
+        if hist: self.ts_prev = self.last_bar = hist[-1][0]
+        print(f"[WARMUP] {self.name}: {len(hist)} 1-min bars, {core.nh} hourly candles, RSI {core.rsi if core.rsi is None else round(core.rsi, 1)}, "
+              f"ATR {core.atr if core.atr is None else round(core.atr, 1)}"
+              + ("" if self.warm else f" - NOT enough history yet ({config.WARMUP_BARS + 1} needed): retrying in {REWARM_EVERY // 60} min"))
+        return self.warm
 
     def mtm(self) -> float:
         lp = feed.last_price(self.tok); p = self.core.pos
@@ -184,13 +217,7 @@ def main():
     # ---- warm-up: indicators from history (no trading), then restore today's open position / pending order ----
     st = load_state()
     for leg in legs:
-        core = leg.core; core.trading = False
-        hist = history(leg.tok, config.HISTORY_DAYS)
-        for b in hist: core.on_bar(*b)
-        core.trading = True
-        leg.ts_prev = leg.last_bar = hist[-1][0] if hist else None
-        print(f"[WARMUP] {leg.name}: {len(hist)} 1-min bars, {core.nh} hourly candles, RSI {core.rsi if core.rsi is None else round(core.rsi, 1)}, "
-              f"ATR {core.atr if core.atr is None else round(core.atr, 1)}" + ("" if core.nh > config.WARMUP_BARS else " - NOT enough history yet: signals start later"))
+        leg.warm_up(); core = leg.core
         s = st.get(leg.key) or {}
         if s.get("contract") == leg.sym:
             core.restore(s.get("pend"), s.get("pos"))
@@ -199,6 +226,9 @@ def main():
     while not config.kill_switch:
         now = datetime.now(); tod = now.hour * 60 + now.minute
         for leg in legs:
+            if (not leg.warm and not leg.core.pos and not leg.core.pend and tod < config.WINDOW_END
+                    and time.time() - leg.warm_at >= REWARM_EVERY):
+                leg.warm_up()                  # short warm-up (history refused at start-up): rebuild from fresh history
             for b in feed.completed(leg.last_bar, now, leg.tok):
                 for ev in leg.core.on_bar(*b): handle(ev, leg)
                 leg.ts_prev = leg.last_bar = b[0]
