@@ -1,5 +1,5 @@
 """
-Replay MCX_Gold_Trend's core.py over historical GOLDM 1-minute futures and compare
+Replay MCX_Gold_Trend's core.py over historical GOLDM (or SILVERM: --mult 5) 1-minute futures and compare
 with the research backtest (M6 W3).
 
 usage: python3 -m trading.algos.MCX_Gold_Trend.tools.replay --data "<.../GOLDM_Options_&_Futures_Data>" \
@@ -53,10 +53,11 @@ def replay(f: pd.DataFrame) -> pd.DataFrame:
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--data", required=True); ap.add_argument("--compare"); ap.add_argument("--out")
+    ap.add_argument("--mult", type=float, default=10.0, help="Rs per point per lot: GOLDM 10, SILVERM 5")
     a = ap.parse_args()
     T = replay(load_continuous(a.data))
     T["pts"] = (T.exit - T.entry) * T.dir
-    print(f"[REPLAY] {len(T)} trades, points {T.pts.sum():,.0f}, x10 = Rs{T.pts.sum() * 10:,.0f} before charges")
+    print(f"[REPLAY] {len(T)} trades, points {T.pts.sum():,.0f}, x{a.mult:g} = Rs{T.pts.sum() * a.mult:,.0f} before charges")
     if a.out: T.to_csv(a.out, index=False)
     if a.compare:
         B = pd.read_csv(a.compare)

@@ -1,5 +1,5 @@
 """
-MCX_Gold_Trend configuration - Prithvi M3 trend rules on MCX Gold Mini futures,
+MCX_Gold_Trend configuration - Prithvi M3 trend rules on MCX Gold Mini (and Silver Mini) futures,
 09:00-23:30, flat at 23:30 (research: COMMODITY/MCX_C5_RESEARCH M3 + M6 W3).
 
 PAPER ONLY. GOLD_LIVE=true is reserved for later and is refused at start-up until
@@ -44,6 +44,19 @@ MULT = 10                             # rupees per 1-point move per lot
 LOTS = 1
 TICK = 1.0
 ROLL_DAYS = 5                         # trade the nearest contract with more than this many calendar days to expiry
+
+# Instruments traded with the same rules, window and 23:30 flat (Dec 2026: Silver Mini added, paper).
+# Research (M6 W3 window, 1 lot, after charges): GOLDM 2021-26 +Rs10.2L (t 3.3); SILVERM 2021-26 +Rs6.1L (t 1.4),
+# 2021-25 only +Rs1.5L (t 1.2) - silver is the weaker leg; judge it on the paper run.
+# Turn silver off with MCX_SILVER_ENABLED=false in trading/.env.
+SILVER_ENABLED = _env_flag("MCX_SILVER_ENABLED", default="true")
+INSTRUMENTS = [
+    dict(key="gold", name=SYMBOL_NAME, strategy="gold_trend", mult=MULT, lots=LOTS, tick=TICK),
+]
+if SILVER_ENABLED:
+    # Silver Mini, 5 kg, quoted per kg: Rs 5 per 1-point move per lot
+    INSTRUMENTS.append(dict(key="silver", name="SILVERM", strategy="silver_trend", mult=5, lots=1, tick=1.0))
+TOTAL_LOTS = sum(i["lots"] for i in INSTRUMENTS)
 
 # ============================ STRATEGY ============================
 WINDOW_START = 9 * 60                 # 09:00
