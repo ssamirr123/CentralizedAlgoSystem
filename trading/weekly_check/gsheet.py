@@ -1,7 +1,6 @@
 """Send the daily per-strategy P&L to a Google Sheet ("Daily PnL" tab) through an Apps Script web app.
 
-One row per day: Date | Total | one column per strategy ("NEP st10", "SEP btst150", "GOLD silver_trend" ...) plus
-"ETF momentum (MTM)" / "STK momentum (MTM)" (day mark-to-market of the portfolio algos, only when marked that day).
+One row per day: Date | Total | one column per strategy ("NEP st10", "SEP btst150", "GOLD silver_trend" ...).
 The Apps Script (see README "Google Sheet") overwrites the row when the same date is sent again, so the
 15:40 run (NEP/SEP) and the 23:40 run (+ MCX) both write the same row.
 
@@ -21,12 +20,7 @@ def payload(res: dict) -> dict:
     for key, s in (res.get("sleeves") or {}).items():
         algo, strat = key.split("/", 1)
         values[f"{SHORT.get(algo, algo)} {strat}"] = round(float(s.get("today") or 0), 2)
-    total = float(res.get("total_today") or 0)
-    from trading.weekly_check.daily import PORTFOLIOS
-    for algo, v in (res.get("portfolios") or {}).items():           # ETF / stock momentum: day mark-to-market
-        values[f"{PORTFOLIOS.get(algo, algo)} (MTM)"] = round(float(v.get("today") or 0), 2)
-        total += float(v.get("today") or 0)
-    return {"date": res["day"], "total": round(total, 2), "values": values}
+    return {"date": res["day"], "total": round(float(res.get("total_today") or 0), 2), "values": values}
 
 
 def push(res: dict, url: str | None = None, token: str | None = None, post=None) -> bool:

@@ -20,23 +20,6 @@ from trading.weekly_check.check import (ALGOS, ALGOS_DIR, HEALTH, SHORT, TRADING
                                         send_telegram, sleeves)
 
 OUT_DIR = TRADING / "data" / "daily_report"
-# Portfolio algos (ledger in trading/data/<algo>.portfolio.json): day P&L = mark-to-market of the holdings
-# (qty x (last price - previous close)), only when the ledger was updated on that day.
-PORTFOLIOS = {"ETF_Momentum": "ETF momentum", "Stock_Momentum": "STK momentum"}
-
-
-def portfolio_day(data_dir: Path, algo: str, day: date) -> dict | None:
-    f = data_dir / f"{algo}.portfolio.json"
-    try:
-        if date.fromtimestamp(f.stat().st_mtime) != day:
-            return None
-        d = json.load(open(f))
-        hs = [h for h in (d.get("holdings") or {}).values() if isinstance(h, dict)]
-        mtm = sum(float(h.get("qty", 0)) * (float(h.get("last_price", 0)) - float(h.get("prev_close", 0))) for h in hs)
-        value = float(d.get("cash", 0)) + sum(float(h.get("qty", 0)) * float(h.get("last_price", 0)) for h in hs)
-        return {"today": round(mtm, 2), "value": round(value, 2), "holdings": len(hs)}
-    except Exception:
-        return None
 
 
 def open_legs(algos_dir: Path, algo: str) -> list[str]:
@@ -89,12 +72,6 @@ def report(day: date, algos_dir: Path = ALGOS_DIR) -> tuple[str, dict]:
     res.update(total_today=round(tot_d, 2), total_week=round(tot_w, 2))
     if not any(s["legs"] or s["week"] for s in res["sleeves"].values()):
         L.append("   (no closed trades this week)")
-    pf = {a: v for a in PORTFOLIOS if (v := portfolio_day(algos_dir.parent / "data", a, day))}
-    if pf:
-        res["portfolios"] = pf
-        L += ["", "PORTFOLIOS (mark-to-market today)"]
-        for a, v in pf.items():
-            L.append(f"   {PORTFOLIOS[a]:<28}{v['holdings']:>4} holdings   today {v['today']:>9,.0f}   value {v['value']:>11,.0f}")
     opens = [x for a in ALGOS for x in open_legs(algos_dir, a)]
     L += ["", f"OPEN LEGS ({len(opens)})"] + ([f"   {x}" for x in opens] or ["   none"])
     L += ["", "HEALTH (today; ! = needs a look)"]
