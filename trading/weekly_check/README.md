@@ -57,7 +57,8 @@ Two bots (@samir_weekly_algo_reports_bot, @samir_Daily_algo_reports_bot): set th
 `daily.py --send` (the 15:40 and 23:40 cron runs) also writes one row per day to the "Daily PnL" tab of a Google
 Sheet: `Date | Total | NEP st10 | SEP btst150 | GOLD silver_trend | …` (net after charges, from each algo's
 journal). The 23:40 run overwrites the same day's row with MCX added; new strategies get a new column by themselves.
-- Sheet side: `gsheet_apps_script.js` pasted into the sheet (Extensions → Apps Script), deployed as a Web app with
+- Sheet side: `gsheet_apps_script.js` (formats the tab: green profit, red loss, blank = no trade, dd/mm/yyyy) pasted into
+  the sheet (Extensions → Apps Script), deployed as a Web app with
   **Execute as: Me** and **Who has access: Anyone**; Script Property `TOKEN` = a random password.
 - Server side, `trading/.env` only: `GSHEET_WEBHOOK_URL=<…/exec>` and `GSHEET_TOKEN=<same password>`.
 - Not configured → skipped. Days when no algo ran (no log) → nothing written. `--no-sheet` = Telegram only.
