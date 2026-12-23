@@ -60,7 +60,9 @@ def test_sensex_instrument_and_inherited_order_settings(sep):
     feed = importlib.import_module("feed")
     assert feed._ws_types() == (3, 4)
     engine = importlib.import_module("engine")
-    assert [(s.name, s.qty) for s in engine.build_strategies()] == [("strangle100_dte1", 20), ("btst150", 20)]
+    expected = [(n, c["lots"] * 20) for n, c in config.STRATEGIES.items() if c["enabled"]]
+    assert [(s.name, s.qty) for s in engine.build_strategies()] == expected
+    assert expected[:2] == [("strangle100_dte1", 20), ("btst150", 20)]
 
 
 def test_bse_charges_use_the_bse_exchange_rate(sep):
@@ -254,3 +256,41 @@ def test_btst150_no_entry_after_1525(sep):
     ctx._chain[(85000, "CE")] = 300.0
     _run(s, ctx, [371, 374])
     assert ctx.opened == []
+
+
+# ---- P104 late_straddle: expiry-day 12:00 ATM straddle, 80% SL, other leg to cost, exit 15:20 ----
+def _late(sep_cfg):
+    S = importlib.import_module("strategies").REGISTRY["late_straddle"]
+    return S(sep_cfg.LATE_STRADDLE, lots=1, tag="T", lot_size=20)
+
+
+def test_late_straddle_enters_expiry_1200_atm_and_moves_other_leg_to_cost(sep):
+    config = importlib.import_module("config")
+    assert config.STRATEGIES["late_straddle"]["enabled"] is True and config.DRY_RUN is True
+    s = _late(config)
+    ctx = FakeCtx(date(2026, 12, 10), date(2026, 12, 10), 84030.0, {(84000, "CE"): 130.0, (84000, "PE"): 100.0})
+    _run(s, ctx, range(150, 166))
+    legs = {l.opt: l for l in ctx.opened}
+    assert sorted((l.opt, l.strike) for l in ctx.opened) == [("CE", 84000), ("PE", 84000)]
+    assert legs["CE"].sl == pytest.approx(234.0) and legs["PE"].sl == pytest.approx(180.0)
+    ctx._chain[(84000, "CE")] = 240.0                                              # close above 1.8x -> SL
+    _run(s, ctx, [200])
+    assert ctx.closed == [("CE", "SL", 200)] and legs["PE"].sl == pytest.approx(100.0)   # PE stop to cost
+    ctx._chain[(84000, "PE")] = 101.0
+    _run(s, ctx, [201])
+    assert ctx.closed[-1] == ("PE", "SL_COST", 201)
+    _run(s, ctx, range(202, 366))
+    assert len(ctx.opened) == 2                                                    # one entry per expiry
+
+
+def test_late_straddle_time_exit_1520_and_no_entry_off_expiry(sep):
+    config = importlib.import_module("config")
+    s = _late(config)
+    ctx = FakeCtx(date(2026, 12, 10), date(2026, 12, 10), 84030.0, {(84000, "CE"): 130.0, (84000, "PE"): 100.0})
+    _run(s, ctx, [165, 300, 364])
+    assert ctx.closed == []
+    _run(s, ctx, [365])
+    assert sorted(c[:2] for c in ctx.closed) == [("CE", "TIME_1520"), ("PE", "TIME_1520")]
+    ctx2 = FakeCtx(date(2026, 12, 9), date(2026, 12, 10), 84030.0, {(84000, "CE"): 130.0, (84000, "PE"): 100.0})
+    _run(_late(config), ctx2, range(160, 170))
+    assert ctx2.opened == []                                                       # DTE1: no entry
