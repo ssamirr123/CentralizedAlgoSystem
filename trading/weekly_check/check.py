@@ -91,6 +91,8 @@ def sleeves(algos_dir: Path = ALGOS_DIR) -> dict[str, int]:
             continue
         if algo in SINGLE:
             out[f"{algo}/{SINGLE[algo]}"] = int(_literal(cfg, "LOTS") or 1)
+            if algo == "MCX_Gold_Trend" and '"silver_trend"' in cfg.read_text(errors="ignore"):
+                out[f"{algo}/silver_trend"] = 1                     # column from day one, not only after its first trade
             for r in journal(algos_dir, algo):                      # e.g. MCX_Gold_Trend's silver_trend leg (Dec 2026)
                 s = r.get("strategy") or ""
                 if s and f"{algo}/{s}" not in out:

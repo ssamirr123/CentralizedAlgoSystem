@@ -118,3 +118,25 @@ def test_open_legs_reads_mcx_multi_instrument_state(tmp_path):
     assert daily.open_legs(tmp_path, "MCX_Gold_Trend") == ["GOLD gold: BUY GOLDM05JAN27FUT @ 122000.0 stop 121500.0"]
     (rt / "state.json").write_text(json.dumps({"legs": ["junk", {"status": "OPEN", "strategy": "s", "symbol": "X", "qty": 1, "entry_price": 2}]}))
     assert daily.open_legs(tmp_path, "MCX_Gold_Trend") == ["GOLD s: SELL X x1 @ 2"]
+
+
+def test_portfolio_algos_and_silver_column_are_in_report_and_sheet(tmp_path):
+    from trading.weekly_check import gsheet
+    algos, _ = _setup(tmp_path)
+    data = algos.parent / "data"; data.mkdir(parents=True, exist_ok=True)
+    f = data / "ETF_Momentum.portfolio.json"
+    f.write_text(json.dumps({"cash": 1000.0, "holdings": {
+        "GOLDBEES": {"qty": 100, "last_price": 101.0, "prev_close": 100.0},
+        "NIFTYBEES": {"qty": 10, "last_price": 290.0, "prev_close": 292.0}}}))
+    import os, time as _t
+    day = date.fromtimestamp(f.stat().st_mtime)
+    text, res = daily.report(day, algos)
+    assert res["portfolios"]["ETF_Momentum"] == {"today": 80.0, "value": 1000 + 10100 + 2900, "holdings": 2}
+    assert "ETF momentum" in text and "Stock_Momentum" not in res["portfolios"]
+    p = gsheet.payload(res)
+    assert p["values"]["ETF momentum (MTM)"] == 80.0 and p["total"] == round(res["total_today"] + 80.0, 2)
+    old = _t.time() - 3 * 86400; os.utime(f, (old, old))                       # ledger not marked that day -> left out
+    assert "portfolios" not in daily.report(day, algos)[1]
+    cfg = algos / "MCX_Gold_Trend" / "config.py"; cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(cfg.read_text() + '\nX = dict(strategy="silver_trend")\n' if cfg.exists() else 'LOTS = 1\nX = dict(strategy="silver_trend")\n')
+    assert check.sleeves(algos)["MCX_Gold_Trend/silver_trend"] == 1
