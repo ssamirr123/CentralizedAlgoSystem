@@ -23,14 +23,29 @@ OUT_DIR = TRADING / "data" / "daily_report"
 
 
 def open_legs(algos_dir: Path, algo: str) -> list[str]:
-    """Open legs from NEP/SEP runtime/state.json (other algos: none listed)."""
+    """Open legs from runtime/state.json. NEP/SEP: "legs" is a list of leg dicts. MCX_Gold_Trend (Dec 2026):
+    "legs" is {instrument: {contract, pos, pend, ...}} and an old file has a single top-level "pos"."""
     try:
         st = json.load(open(algos_dir / algo / "runtime" / "state.json"))
     except Exception:
         return []
     out = []
-    for g in st.get("legs", []) or []:
-        if g.get("status") == "OPEN":
+    legs = st.get("legs") or []
+    if isinstance(legs, dict):                                  # MCX: one entry per instrument
+        items = list(legs.items())
+    elif st.get("pos") and not legs:                            # MCX, older single-instrument file
+        items = [("gold", st)]
+    else:
+        items = None
+    if items is not None:
+        for key, v in items:
+            p = (v or {}).get("pos") if isinstance(v, dict) else None
+            if isinstance(p, dict) and p:
+                side = "BUY" if p.get("dir") == 1 else "SELL"
+                out.append(f"{SHORT[algo]} {key}: {side} {v.get('contract', '')} @ {p.get('entry', '')} stop {p.get('stop', '')}")
+        return out
+    for g in legs:
+        if isinstance(g, dict) and g.get("status") == "OPEN":
             out.append(f"{SHORT[algo]} {g.get('strategy', '')}: {g.get('side', 'SELL')} {g.get('symbol', '')} x{g.get('qty', '')} @ {g.get('entry_price', '')}")
     return out
 

@@ -105,3 +105,16 @@ def test_single_algo_extra_strategies_from_journal_are_reported(tmp_path):
     assert check.sleeves(algos)["MCX_Gold_Trend/silver_trend"] == 1
     _, res = daily.report(date(2026, 12, 17), algos)
     assert res["sleeves"]["MCX_Gold_Trend/silver_trend"]["today"] == 4850
+
+
+def test_open_legs_reads_mcx_multi_instrument_state(tmp_path):
+    rt = tmp_path / "MCX_Gold_Trend" / "runtime"; rt.mkdir(parents=True)
+    (rt / "state.json").write_text(json.dumps({"day": "2026-12-23", "legs": {
+        "gold": {"contract": "GOLDM05JAN27FUT", "pend": None, "pos": {"dir": -1, "entry": 123000.0, "stop": 123800.0}},
+        "silver": {"contract": "SILVERM26FEB27FUT", "pend": None, "pos": None}}}))
+    assert daily.open_legs(tmp_path, "MCX_Gold_Trend") == ["GOLD gold: SELL GOLDM05JAN27FUT @ 123000.0 stop 123800.0"]
+    (rt / "state.json").write_text(json.dumps({"day": "2026-12-22", "contract": "GOLDM05JAN27FUT", "pend": None,
+                                               "pos": {"dir": 1, "entry": 122000.0, "stop": 121500.0}}))      # old format
+    assert daily.open_legs(tmp_path, "MCX_Gold_Trend") == ["GOLD gold: BUY GOLDM05JAN27FUT @ 122000.0 stop 121500.0"]
+    (rt / "state.json").write_text(json.dumps({"legs": ["junk", {"status": "OPEN", "strategy": "s", "symbol": "X", "qty": 1, "entry_price": 2}]}))
+    assert daily.open_legs(tmp_path, "MCX_Gold_Trend") == ["GOLD s: SELL X x1 @ 2"]
