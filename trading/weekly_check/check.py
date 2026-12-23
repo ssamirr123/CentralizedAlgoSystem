@@ -91,6 +91,10 @@ def sleeves(algos_dir: Path = ALGOS_DIR) -> dict[str, int]:
             continue
         if algo in SINGLE:
             out[f"{algo}/{SINGLE[algo]}"] = int(_literal(cfg, "LOTS") or 1)
+            for r in journal(algos_dir, algo):                      # e.g. MCX_Gold_Trend's silver_trend leg (Dec 2026)
+                s = r.get("strategy") or ""
+                if s and f"{algo}/{s}" not in out:
+                    out[f"{algo}/{s}"] = 1
             continue
         for name, s in (_literal(cfg, "STRATEGIES") or {}).items():
             if s.get("enabled") and s.get("lots", 0) > 0:

@@ -6,7 +6,8 @@
 
 Cron on the algo server (IST): 15:40 Mon-Fri (NEP/SEP done at 15:31) and 23:40 Mon-Fri (Gold flat at 23:30).
 Sends to TELEGRAM_DAILY_BOT_TOKEN / TELEGRAM_DAILY_CHAT_ID if set, else TELEGRAM_REPORT_*, else TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID.
-Saved to trading/data/daily_report/<day>.md.
+Saved to trading/data/daily_report/<day>.md. With --send (or --sheet) also writes one row per day to the
+Google Sheet if GSHEET_WEBHOOK_URL / GSHEET_TOKEN are in trading/.env (see gsheet.py).
 """
 from __future__ import annotations
 
@@ -82,16 +83,24 @@ def main():
     ap = argparse.ArgumentParser(description="Daily Telegram summary")
     ap.add_argument("--day", help="YYYY-MM-DD (default today)")
     ap.add_argument("--send", action="store_true")
+    ap.add_argument("--sheet", action="store_true", help="also write the day's per-strategy P&L to the Google Sheet (implied by --send)")
+    ap.add_argument("--no-sheet", action="store_true", help="with --send: Telegram only")
     ap.add_argument("--algos-dir", default=str(ALGOS_DIR))
     ap.add_argument("--out", default=str(OUT_DIR))
     a = ap.parse_args()
     day = date.fromisoformat(a.day) if a.day else date.today()
-    text, _ = report(day, Path(a.algos_dir))
+    text, res = report(day, Path(a.algos_dir))
     print(text)
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     (out / f"{day.isoformat()}.md").write_text("```\n" + text + "\n```\n")
     if a.send:
         send_telegram(text, kind="daily")
+    if (a.send or a.sheet) and not a.no_sheet:
+        if res.get("health"):                  # at least one algo ran today (skips holidays / weekends)
+            from trading.weekly_check import gsheet
+            gsheet.push(res)
+        else:
+            print("[GSHEET] no algo ran on this day - nothing written")
 
 
 if __name__ == "__main__":

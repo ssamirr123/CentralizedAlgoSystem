@@ -63,3 +63,45 @@ def test_log_lines_go_to_telegram_only_when_switched_on(monkeypatch):
         sys.path.remove(str(nep))
         for m in ("config", "log_setup"):
             sys.modules.pop(m, None)
+
+
+# ---- Google Sheet push (gsheet.py) ----
+class _Resp:
+    def __init__(self, j): self._j = j
+    def json(self): return self._j
+
+
+def test_gsheet_payload_one_row_per_day_and_push(tmp_path):
+    from trading.weekly_check import gsheet
+    algos, _ = _setup(tmp_path)
+    _, res = daily.report(date(2026, 12, 17), algos)
+    p = gsheet.payload(res)
+    assert p["date"] == "2026-12-17" and p["total"] == res["total_today"]
+    assert p["values"]["NEP upsurge_pe"] == -10451 and "token" not in p
+    assert all(" " in k for k in p["values"])                                     # "NEP st10" style labels
+    sent = []
+    ok = gsheet.push(res, url="https://example/exec", token="t0k", post=lambda u, json, **kw: sent.append((u, json)) or _Resp({"ok": True, "row": 5}))
+    assert ok and sent[0][0] == "https://example/exec" and sent[0][1]["token"] == "t0k" and sent[0][1]["date"] == "2026-12-17"
+
+
+def test_gsheet_skips_when_not_configured_and_reports_errors_without_secrets(monkeypatch, capsys):
+    from trading.weekly_check import gsheet
+    res = {"day": "2026-12-17", "total_today": 0, "sleeves": {}}
+    monkeypatch.setattr(gsheet, "_env", lambda n: "")
+    assert gsheet.push(res) is False
+    assert gsheet.push(res, url="https://example/exec", token="secret", post=lambda *a, **k: _Resp({"ok": False, "error": "bad token"})) is False
+    def boom(*a, **k): raise ConnectionError("https://example/exec?secret")
+    assert gsheet.push(res, url="https://example/exec", token="secret", post=boom) is False
+    out = capsys.readouterr().out
+    assert "bad token" in out and "ConnectionError" in out and "secret" not in out and "example" not in out
+
+
+def test_single_algo_extra_strategies_from_journal_are_reported(tmp_path):
+    algos, _ = _setup(tmp_path)
+    j = algos / "MCX_Gold_Trend" / "runtime" / "journal.csv"
+    j.parent.mkdir(parents=True, exist_ok=True)
+    j.write_text("strategy,symbol,dir,qty,entry_dt,entry,exit_dt,exit,why,gross_rs,charges_rs,net_rs\n"
+                 "silver_trend,SILVERM,1,5,2026-12-17T10:00,150000,2026-12-17T23:29,151000,EOW,5000,150,4850\n")
+    assert check.sleeves(algos)["MCX_Gold_Trend/silver_trend"] == 1
+    _, res = daily.report(date(2026, 12, 17), algos)
+    assert res["sleeves"]["MCX_Gold_Trend/silver_trend"]["today"] == 4850

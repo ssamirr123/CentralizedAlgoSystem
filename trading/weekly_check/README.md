@@ -52,3 +52,13 @@ The bots and chats come from `trading/.env`. Each report picks the first one set
 | Daily summary (`daily.py`) | `TELEGRAM_DAILY_BOT_TOKEN` / `TELEGRAM_DAILY_CHAT_ID` | `TELEGRAM_REPORT_BOT_TOKEN` / `TELEGRAM_REPORT_CHAT_ID` | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` |
 
 Two bots (@samir_weekly_algo_reports_bot, @samir_Daily_algo_reports_bot): set the WEEKLY_* and DAILY_* pairs. Send `/start` to each bot once first, or Telegram answers `chat not found`. NEP/SEP forward every log line to Telegram only if `TELEGRAM_FORWARD_LOGS=true` (off by default). Every send prints `[TELEGRAM] sent` or `[TELEGRAM] failed: <reason>`.
+
+## Google Sheet — daily P&L per strategy (Dec 2026)
+`daily.py --send` (the 15:40 and 23:40 cron runs) also writes one row per day to the "Daily PnL" tab of a Google
+Sheet: `Date | Total | NEP st10 | SEP btst150 | GOLD silver_trend | …` (net after charges, from each algo's
+journal). The 23:40 run overwrites the same day's row with MCX added; new strategies get a new column by themselves.
+- Sheet side: `gsheet_apps_script.js` pasted into the sheet (Extensions → Apps Script), deployed as a Web app with
+  **Execute as: Me** and **Who has access: Anyone**; Script Property `TOKEN` = a random password.
+- Server side, `trading/.env` only: `GSHEET_WEBHOOK_URL=<…/exec>` and `GSHEET_TOKEN=<same password>`.
+- Not configured → skipped. Days when no algo ran (no log) → nothing written. `--no-sheet` = Telegram only.
+- Backfill a past day: `python3 -m trading.weekly_check.daily --day 2026-12-22 --sheet`.
