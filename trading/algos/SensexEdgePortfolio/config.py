@@ -52,6 +52,12 @@ STRATEGIES = {
     # P64 (9 Dec 2026): paper only. Narrow research fail (t 1.83 on 3.3 years) - paper-trade ~3 months first.
     # margin_per_lot = premium for one side (~Rs150 x 1.5 x 20 = Rs4.5k) with room; CE and PE can both be held.
     "btst150":          {"enabled": True,  "lots": 1, "tag": "SEP_BT150", "margin_per_lot": 10000},
+    # P105 (23 Dec 2026): paper first. Expiry-day ATM straddle with re-entries/adjustments (Arun's blog).
+    # At most 2 naked legs open at once; margin_per_lot is per LEG (entry asks for 2x, each re-entry 1x).
+    "expiry_adjust":    {"enabled": True,  "lots": 1, "tag": "SEP_EXADJ", "margin_per_lot": 160000},
+    # P104 (23 Dec 2026): paper only. Expiry-day 12:00 ATM straddle; passes research, ~uncorrelated with NEP/SEP.
+    # Paper 3-6 months (judge on the Thursday-expiry era) before SEP_LIVE. margin_per_lot = one naked SENSEX straddle.
+    "late_straddle":    {"enabled": True,  "lots": 1, "tag": "SEP_LS12", "margin_per_lot": 280000},
 }
 
 # Minute index m: 0 = 09:15 candle ... 374 = 15:29 candle (as NEP).
@@ -91,11 +97,38 @@ BTST150 = {
     "exit_minute": 9,             # next session 09:24 close (= 09:25 open)
 }
 
+# P105: SENSEX EXPIRY day, 09:22 ATM straddle; core legs target 0.5x / stop 1.6x, target -> new ATM leg same side,
+# stop -> opposite-side leg priced nearest Rs100 (stop 1.5x, no target), chains; no new legs after 15:00; exit 15:15.
+EXPIRY_ADJUST = {
+    "entry_minute": 7,            # 09:22 close
+    "core_target_mult": 0.5,
+    "core_sl_mult": 1.6,          # on 1-min closes
+    "core_disaster_mult": 2.4,    # intrabar safety stop + resting broker SL (live)
+    "adj_premium": 100.0,
+    "adj_sl_mult": 1.5,
+    "adj_disaster_mult": 2.25,
+    "strike_width": 3000,         # search ATM +/- 3000 for the ~Rs100 adjustment strike
+    "last_new_minute": 345,       # 15:00 close: no new legs after this
+    "exit_minute": 360,           # 15:15 close
+}
+
+# P104: SENSEX expiry day, 12:00 sell ATM CE + ATM PE, SL 80% per leg on 1-min closes, other leg to cost after
+# the first stop, exit 15:20. Intraday only.
+LATE_STRADDLE = {
+    "entry_minute": 165,          # 12:00 close: ATM = spot rounded to 100, sell CE + PE
+    "exit_minute": 365,           # 15:20 close: time exit
+    "min_premium": 1.0,
+    "sl_mult": 1.8,               # SL when a 1-min close >= 1.8 x entry (80%)
+    "move_to_cost": True,         # after one leg stops, the other's SL = its entry price
+    "disaster_mult": 2.6,         # intrabar safety stop (live only) + resting broker SL
+}
+
 # ============================ RISK ============================
 CAPITAL = 400_000
 DAILY_LOSS_LIMIT = 25_000         # on the COMBINED day P&L of SEP + NEP (same account; see PEER_DAY_PNL_FILES)
 DAILY_LOSS_ACTION = "BLOCK_NEW"
-PORTFOLIO_DD_STOP = 70_000        # SEP drawdown from its equity peak -> flatten + HALT. 1.5 x (P60-B MDD 10.8k + P64 BTST MDD 36.4k)
+PORTFOLIO_DD_STOP = 127_000       # SEP drawdown from its equity peak -> flatten + HALT. 1.5 x (P60-B MDD 10.8k + P64 BTST MDD 36.4k + P105 MDD 22.2k + P104 MDD 15.5k)
+                                  # (was 70k before expiry_adjust was added, 23 Dec 2026)
                                   # (was 16k with the strangle alone; BTST150's normal losing runs would have tripped it)
 MANUAL_GUARD = dict(_nep.MANUAL_GUARD, auto_exit=False)   # only SENSEX options are judged (instruments are SENSEX-only)
 HISTORY_BACKFILL_DAYS = 0         # no indicator strategies yet
