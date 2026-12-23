@@ -962,3 +962,65 @@ def test_no_feed_gap_alarm_for_the_quiet_minutes_before_the_open(nep):
     feed = importlib.import_module("feed")
     assert not feed._gap_in_session(datetime(2026, 12, 18, 9, 13, 33).timestamp())   # pre-open lull -> no log
     assert feed._gap_in_session(datetime(2026, 12, 18, 11, 2, 0).timestamp())        # real mid-session gap -> log
+
+
+# ---- P111-B delta12_dte2: DTE2 09:20 12-delta strangle, 25-delta stop, held to expiry 15:20 ----
+def _bs_chain(mod, spot, T, iv=0.12):
+    c = {}
+    for k in range(int(spot) - 2000, int(spot) + 2050, 50):
+        for opt, cp in (("CE", 1), ("PE", -1)):
+            c[(k, opt)] = round(mod._black(spot, k, T, iv, cp)[0], 2)
+    return c
+
+
+def test_delta12_option_delta_inverts_black(nep):
+    mod = importlib.import_module("strategies.delta12_dte2")
+    T = mod.tau_years(2, 5)
+    for k, cp in ((25600, 1), (24400, -1)):
+        px, d1 = mod._black(25000.0, k, T, 0.13, cp)
+        want = mod._ncdf(d1) if cp > 0 else 1 - mod._ncdf(d1)
+        assert mod.option_delta(px, 25000.0, k, T, cp) == pytest.approx(want, abs=1e-4)
+    assert mod.option_delta(0.01, 25000.0, 26000, T, 1) is None                 # below intrinsic + 0.05 -> no IV
+    assert mod.tau_years(0, 375) == 0 and mod.tau_years(2, 5) == pytest.approx((750 + 370) / (375 * 252))
+
+
+def test_delta12_dte2_enters_12_delta_stops_at_25_delta_and_exits_expiry_1520(nep):
+    config = importlib.import_module("config")
+    mod = importlib.import_module("strategies.delta12_dte2")
+    assert config.STRATEGIES["delta12_dte2"]["enabled"] is True and config.DRY_RUN is True
+    s = importlib.import_module("strategies").REGISTRY["delta12_dte2"](config.DELTA12_DTE2, lots=1, tag="T", lot_size=65)
+    exp = date(2026, 12, 29)
+    ctx = FakeCtx(date(2026, 12, 27), [exp], 25000.0, _bs_chain(mod, 25000.0, mod.tau_years(2, 5)))   # 2 days -> DTE2
+    for m in range(0, 6):
+        ctx.minute = m; s.on_minute(ctx)
+    legs = {l.opt: l for l in ctx.opened}
+    assert set(legs) == {"CE", "PE"} and legs["CE"].strike > 25000 > legs["PE"].strike
+    for o, l in legs.items():
+        assert abs(l.meta["entry_delta"] - 0.12) < 0.02 and l.sl is None and l.disaster_sl == pytest.approx(l.entry_price * 6)
+    ctx.minute = 6; s.on_minute(ctx)
+    assert ctx.closed == []
+    k = legs["CE"].strike                                                          # rally to 100 below the CE strike
+    ctx._spot = k - 100.0
+    ctx._chain[(k, "CE")] = round(mod._black(ctx._spot, k, mod.tau_years(2, 7), 0.12, 1)[0], 2)
+    kp = legs["PE"].strike
+    ctx._chain[(kp, "PE")] = round(mod._black(ctx._spot, kp, mod.tau_years(2, 7), 0.12, -1)[0], 2)
+    ctx.minute = 7; s.on_minute(ctx)
+    assert ctx.closed == [("CE", "SL_DELTA", 7)]
+    ctx.today = exp                                                                # expiry day: PE held to 15:20
+    for m in (100, 364):
+        ctx.minute = m; s.on_minute(ctx)
+    assert len(ctx.closed) == 1
+    ctx.minute = 365; s.on_minute(ctx)
+    assert ctx.closed[-1] == ("PE", "TIME_EXPIRY_1520", 365) and len(ctx.opened) == 2
+
+
+def test_delta12_dte2_no_entry_on_other_days(nep):
+    config = importlib.import_module("config")
+    mod = importlib.import_module("strategies.delta12_dte2")
+    S = importlib.import_module("strategies").REGISTRY["delta12_dte2"]
+    for today in (date(2026, 12, 28), date(2026, 12, 29), date(2026, 12, 24)):     # DTE1, DTE0, DTE5
+        ctx = FakeCtx(today, [date(2026, 12, 29)], 25000.0, _bs_chain(mod, 25000.0, mod.tau_years(2, 5)))
+        s = S(config.DELTA12_DTE2, lots=1, tag="T", lot_size=65)
+        for m in range(0, 10):
+            ctx.minute = m; s.on_minute(ctx)
+        assert ctx.opened == []

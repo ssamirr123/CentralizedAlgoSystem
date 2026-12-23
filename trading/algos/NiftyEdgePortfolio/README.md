@@ -118,3 +118,16 @@ Credentials come from the environment / `trading/.env` (`ANGELONE_CLIENT_ID`, `A
 - Legs carry a `side`. Shorts are opened with SELL and closed with BUY as before; **long legs** (`side="BUY"`, upsurge_*) are opened with BUY and closed with SELL. Their resting broker stop is a STOPLOSS_LIMIT **SELL** below the market, and the intrabar disaster stop fires when LTP <= the level.
 - upsurge_ce reads the NIFTY **near-month future** (nearest expiry on/after today, the same roll as the backtest series). At start the engine subscribes it (`[FUT] tracking ...`), 1-min bars are built from ticks (getCandleData NFO fills gaps), saved to `runtime/bars_fut/`, and the previous 10 sessions warm the indicators (saved files first, getCandleData for missing days - first deploy downloads them).
 - "Margin" for the buying strategies is the premium paid (~₹16k per lot); 3 lots each ≈ ₹49k per trade. CE and PE never overlapped in the backtest.
+
+## delta12_dte2 — P111-B (added 23 Dec 2026, paper)
+Two trading sessions before the nearest weekly expiry (Friday in the Tuesday-expiry era): at the 09:20 close sell the
+CE above spot and the PE below spot whose Black-76 delta is nearest 0.12. Stop a leg when its delta (from its own
+1-min close, F = spot, trading-time to expiry) reaches 0.25 — checked every minute, overnight included. Expiry-day
+15:20 close exits the rest. Tag `NEP_D12`, margin ~₹1.65L per lot.
+Research (NIFTY_DTE_EDGE_RESEARCH REGISTRY P111, row B; source: Arun's live "Nifty 2 Days to Expiry 12 Delta
+Positional", his version has no stop): Jan 2021 – Dec 2026, 1 lot: +₹1.61L over 310 expiries, t 5.50, every year
+positive, worst expiry −₹10.4k, MDD −₹17.9k; NEP + this: return ÷ worst fall 25.7 → 28.2, weekly corr −0.20.
+Tuesday-expiry era (Sep 2025 →) is weaker (+₹27.5k on 67 expiries, t 1.34): judge the paper run on it, 3–6 months.
+Replay check (`python -m replay.replay --strategies delta12_dte2`, by year): same strike and entry on 99.5% of legs,
+same stop decisions on 99.7%; gross ₹1.84L vs ₹2.12L because the replay fills stops one candle later.
+Holds Friday → Monday → Tuesday, so it adds to Tuesday margin — keep an eye on the ~₹15L cap.

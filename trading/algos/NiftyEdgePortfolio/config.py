@@ -88,6 +88,9 @@ STRATEGIES = {
     # P63 NIFTY_BTST_Option_Buy (added 9 Dec 2026, paper first): Sanket's BTST rules, Rs62.5 options.
     # Long options: "margin" = premium for one side (~Rs62.5 x 1.5 x 65 = Rs6.1k) with room; CE and PE can both be held.
     "nifty_btst_option_buy": {"enabled": True, "lots": 1, "tag": "NEP_BTSTOB", "margin_per_lot": 10000},
+    # P111-B (added 23 Dec 2026, paper first): DTE2 12-delta strangle held to expiry, 25-delta stop. Judge on the
+    # Tuesday-expiry era (backtest t 1.34 there) over 3-6 months before NEP_LIVE. Holds Fri/Mon/Tue - watch Tuesday margin.
+    "delta12_dte2": {"enabled": True, "lots": 1, "tag": "NEP_D12", "margin_per_lot": 165000},   # 2 short OTM legs
 }
 
 # Minute index m: 0 = 09:15 candle ... 374 = 15:29 candle.
@@ -141,6 +144,18 @@ OTM4_1DAY = {
     "exit_minute": 360,       # expiry day 15:15 close
     "sl_mult": 1.5,           # SL 50% on 1-min closes, overnight included
     "disaster_mult": 2.25,
+}
+
+# P111-B: two sessions before expiry, 09:20 sell CE/PE nearest 12 delta; stop a leg at |delta| >= 0.25 on 1-min
+# closes (overnight included); expiry-day 15:20 close exits the rest.
+DELTA12_DTE2 = {
+    "entry_minute": 5,        # 09:20 close
+    "exit_minute": 365,       # expiry day 15:20 close
+    "target_delta": 0.12,
+    "stop_delta": 0.25,
+    "min_premium": 0.5,
+    "strike_width": 2000,     # search ATM .. ATM +/- 2000 (= CHAIN_HALF_WIDTH)
+    "disaster_mult": 6.0,     # intrabar safety stop (live only) + resting broker SL; the delta stop normally fires at ~2.5-3x
 }
 
 # BTST 9 (backtest P12/P14 BTST9)
