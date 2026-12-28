@@ -11,6 +11,8 @@ Sources:
   SensexEdgePortfolio trading/algos/SensexEdgePortfolio/tools/out/sep_full_{a,b}.csv (live-code replay; net
                       = points x 20 - approx. BSE option charges)
   MCX_Gold_Trend      COMMODITY/MCX_C5_RESEARCH/results/m6_GOLDM_W3.csv (600 trades = live-code replay, 1 lot)
+  MCX_Gold_Straddle   COMMODITY/MCX_C5_RESEARCH/results/M14/M14_A_days.csv (M14 A backtest, 1 lot; one row per evening,
+                      counted as its 2 legs so the weekly leg count matches the journal)
 NiftyPositionTrade trades a few times a year: no weekly baseline (health checks only).
 """
 from __future__ import annotations
@@ -80,12 +82,21 @@ def gold(vault: Path) -> dict:
     return {"MCX_Gold_Trend/gold_trend": weekly_stats(t)}
 
 
+def gold_straddle(vault: Path) -> dict:
+    f = vault / "COMMODITY/MCX_C5_RESEARCH/results/M14/M14_A_days.csv"
+    if not f.exists():
+        return {}
+    t = pd.read_csv(f)
+    legs = pd.DataFrame({"exit_date": list(t["day"]) * 2, "net_per_lot": list(t["net"] / 2) * 2})   # 2 legs per evening
+    return {"MCX_Gold_Straddle/gold_straddle": weekly_stats(legs)}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--vault", default=os.environ.get("OBSIDIAN_VAULT", "/Users/samirkuila/Trading Strategy/Obsidian"))
     a = ap.parse_args()
     v = Path(a.vault)
-    sleeves = {**nep(v), **sep(), **gold(v)}
+    sleeves = {**nep(v), **sep(), **gold(v), **gold_straddle(v)}
     json.dump({"built": str(date.today()), "unit": "Rs per lot per week, net of charges", "sleeves": sleeves},
               open(OUT, "w"), indent=1)
     for k, s in sleeves.items():
