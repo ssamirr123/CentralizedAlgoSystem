@@ -282,12 +282,13 @@ timezone / expression settings your existing schedules use.)
 ## MCX_Gold_Trend (Dec 2026): runs 09:00-23:56, must not be stopped at 15:27/15:30/15:33
 
 On 16 Dec 2026 the 15:27 `stop_all_algos` stopped MCX_Gold_Trend 27 minutes after a 15:00 SHORT setup (paper).
-Gold ends its own day after 23:56 (flat at 23:30/23:55), so it is excluded from all three afternoon stops:
+Gold ends its own day after 23:56 (flat at 23:30/23:55), so it is excluded from all three afternoon stops.
+MCX_Gold_Straddle (28 Dec 2026, paper; enters 17:30, exits 23:29, self-stops 23:56) is excluded the same way:
 
 ```
-15:27 IST  stop_all_algos  {"exclude_algos": ["NiftyEdgePortfolio", "SensexEdgePortfolio", "MCX_Gold_Trend"]}  <- target-stop-algos.json
+15:27 IST  stop_all_algos  {"exclude_algos": ["NiftyEdgePortfolio", "SensexEdgePortfolio", "MCX_Gold_Trend", "MCX_Gold_Straddle"]}  <- target-stop-algos.json
 15:30 IST  stop_all_algos  (same)                                                                             <- target-stop-algos.json
-15:33 IST  stop_all_algos  {"exclude_algos": ["MCX_Gold_Trend"]}                                               <- target-stop-algos-late.json
+15:33 IST  stop_all_algos  {"exclude_algos": ["MCX_Gold_Trend", "MCX_Gold_Straddle"]}                          <- target-stop-algos-late.json
 16:00 IST  stop_all_ec2    (the safe-stop guard keeps a box up while a trading process runs)
 00:05 IST  stop_all_ec2    TUE-SAT, after Gold's 23:56 self-stop                                               <- target-stop-all-ec2.json
 00:10 IST  backend EC2 stop TUE-SAT (direct ec2:stopInstances, see BACKEND_POWER_SCHEDULE.md)
