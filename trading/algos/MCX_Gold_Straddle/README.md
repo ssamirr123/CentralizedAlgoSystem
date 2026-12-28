@@ -16,6 +16,21 @@ worst day −₹31.6k, worst fall −₹40.1k; at 1% slippage +₹2.55 L (t 2.6)
 most of the profit came with the big gold premiums of 2025–26. Daily correlation with `MCX_Gold_Trend`'s gold leg −0.17
 (they offset; together the worst fall was smaller).
 
+## CRUDEOIL (added 28 Dec 2026)
+
+Same rules, run side by side with GOLDM in the same process: sell the CRUDEOIL ATM CE + PE at the 17:30 candle close,
+SL 72.5% above entry on each leg (checked on 1-minute closes), the rest closed at 23:29. 1 lot = Rs 100 per point,
+strikes every 50, nearest-expiry options, ATM by put-call parity among strikes that traded in the last 60 minutes.
+Journal strategy `crude_straddle`, sheet column `GSTR crude_straddle`.
+
+Backtest (M17, `COMMODITY/MCX_C5_RESEARCH`, Jan 2021 - Nov 2026, 1 lot, 0.5% slippage): 1,469 evenings, +Rs12.07L,
+t 9.0, win 68%, 59 of 71 months positive, worst evening -Rs23.2k, max fall -Rs36.2k; at 1% slippage +Rs5.52L (t 4.1).
+Every year positive, but the last 2 years are thinner (+Rs3.42L; at 1% only +Rs0.80L), so the paper spread check matters
+even more here than on gold. Daily correlation with the GOLDM straddle about 0.10.
+Off switch: `MCX_STRADDLE_CRUDE_ENABLED=false` in `trading/.env`, then restart (gold is unaffected).
+State file is now `{"day", "books": {"gold": ..., "crude": ...}}`; an older gold-only `{"book"}` file is still read.
+`tools/paper_vs_backtest.py` reports each instrument against its own backtest.
+
 ## What the paper run measures
 The biggest open question is **execution**: the backtest used last traded prices in thin GOLDM options.
 Every fill therefore records **last price, best bid and best ask**, and the journal keeps two P&Ls:

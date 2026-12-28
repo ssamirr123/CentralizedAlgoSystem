@@ -12,7 +12,8 @@ Sources:
                       = points x 20 - approx. BSE option charges)
   MCX_Gold_Trend      COMMODITY/MCX_C5_RESEARCH/results/m6_GOLDM_W3.csv (600 trades = live-code replay, 1 lot)
   MCX_Gold_Straddle   COMMODITY/MCX_C5_RESEARCH/results/M14/M14_A_days.csv (M14 A backtest, 1 lot; one row per evening,
-                      counted as its 2 legs so the weekly leg count matches the journal)
+                      counted as its 2 legs so the weekly leg count matches the journal); crude_straddle from
+                      results/M17/M17_CRUDEOIL_days.csv (M17, Jan 2021 - Nov 2026) the same way
 NiftyPositionTrade trades a few times a year: no weekly baseline (health checks only).
 """
 from __future__ import annotations
@@ -83,12 +84,14 @@ def gold(vault: Path) -> dict:
 
 
 def gold_straddle(vault: Path) -> dict:
-    f = vault / "COMMODITY/MCX_C5_RESEARCH/results/M14/M14_A_days.csv"
-    if not f.exists():
-        return {}
-    t = pd.read_csv(f)
-    legs = pd.DataFrame({"exit_date": list(t["day"]) * 2, "net_per_lot": list(t["net"] / 2) * 2})   # 2 legs per evening
-    return {"MCX_Gold_Straddle/gold_straddle": weekly_stats(legs)}
+    out = {}
+    for strat, rel in (("gold_straddle", "M14/M14_A_days.csv"), ("crude_straddle", "M17/M17_CRUDEOIL_days.csv")):
+        f = vault / "COMMODITY/MCX_C5_RESEARCH/results" / rel
+        if f.exists():
+            t = pd.read_csv(f)
+            legs = pd.DataFrame({"exit_date": list(t["day"]) * 2, "net_per_lot": list(t["net"] / 2) * 2})   # 2 legs per evening
+            out[f"MCX_Gold_Straddle/{strat}"] = weekly_stats(legs)
+    return out
 
 
 def main():

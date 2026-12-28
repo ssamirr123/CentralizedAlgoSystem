@@ -121,3 +121,44 @@ def test_quote_parse(gs):
     r = qt.parse({"ltp": 1450.5, "exchTradeTime": "29-Dec-2026 17:30:41", "tradeVolume": 12,
                   "depth": {"buy": [{"price": 1448, "quantity": 100, "orders": 1}], "sell": [{"price": 0, "quantity": 0}, {"price": 1453, "quantity": 100}]}})
     assert r["ltp"] == 1450.5 and r["bid"] == 1448 and r["ask"] == 1453 and r["trade_ts"] == datetime(2026, 12, 29, 17, 30, 41)
+
+
+# ---------------- CRUDEOIL added (28 Dec 2026) ----------------
+
+def test_crude_configured_and_can_be_switched_off(gs, monkeypatch):
+    keys = {i["key"]: i for i in gs.INSTRUMENTS}
+    assert keys["crude"]["name"] == "CRUDEOIL" and keys["crude"]["mult"] == 100 and keys["crude"]["step"] == 50
+    assert keys["crude"]["strategy"] == "crude_straddle" and gs.TOTAL_LOTS == 4
+    monkeypatch.setenv("MCX_STRADDLE_CRUDE_ENABLED", "false")
+    cfg = importlib.reload(gs)
+    assert [i["key"] for i in cfg.INSTRUMENTS] == ["gold"] and cfg.TOTAL_LOTS == 2
+
+
+def test_crude_leg_uses_its_own_multiplier_and_strategy(gs):
+    journal = importlib.import_module("journal")
+    from core import Book
+    b = Book(1.725, 100, 1, "crude_straddle")
+    rows = [dict(opt="CE", strike=5000, symbol="CRUDEOIL19JAN275000CE", token="1"),
+            dict(opt="PE", strike=5000, symbol="CRUDEOIL19JAN275000PE", token="2")]
+    b.enter(rows, {"1": q(100.0, 99.5, 100.5), "2": q(90.0, 89.5, 90.5)}, NOW)
+    assert all(l["strategy"] == "crude_straddle" and l["mult"] == 100 for l in b.legs)
+    for l in b.close_all({"1": q(80.0, 79.5, 80.5), "2": q(70.0, 69.5, 70.5)}, NOW.replace(hour=23, minute=29)):
+        journal.record(l)
+    s = journal.summary()
+    c = s["by"]["crude_straddle"]
+    assert c["trades"] == 2 and c["gross"] == pytest.approx(4000)          # (20 + 20) pts x 100
+    txt = journal.format_summary(s, "t")
+    assert "crude_straddle" in txt and "gold_straddle" in txt and "TOTAL" in txt
+
+
+def test_daily_open_legs_reads_both_books(tmp_path):
+    from trading.weekly_check import daily
+    import json
+    d = tmp_path / "MCX_Gold_Straddle" / "runtime"; d.mkdir(parents=True)
+    (d / "state.json").write_text(json.dumps({"day": "2026-12-29", "books": {
+        "gold": {"legs": [{"open": True, "symbol": "GOLDM05JAN27132100CE", "qty": 10, "entry": 900, "sl": 1552.5}]},
+        "crude": {"legs": [{"open": True, "strategy": "crude_straddle", "symbol": "CRUDEOIL19JAN275000PE", "qty": 100, "entry": 90, "sl": 155.25},
+                           {"open": False, "symbol": "x"}]}}}))
+    out = daily.open_legs(tmp_path, "MCX_Gold_Straddle")
+    assert any(o.startswith("GSTR gold_straddle: SELL GOLDM") for o in out)
+    assert any(o.startswith("GSTR crude_straddle: SELL CRUDEOIL") for o in out) and len(out) == 2
