@@ -1,5 +1,6 @@
 """
-MCX_Gold_Straddle configuration - GOLDM evening short ATM straddle (research: COMMODITY/MCX_C5_RESEARCH M14 row A).
+MCX_Gold_Straddle configuration - evening short ATM straddle on GOLDM (research: COMMODITY/MCX_C5_RESEARCH M14 row A)
+and CRUDEOIL (M17, added 28 Dec 2026).
 
 Rules (exactly as backtested, 1 lot each leg):
   17:30 candle close  ATM = the 100-pt strike with the smallest |CE - PE| (put-call parity) among strikes whose CE and PE
@@ -45,13 +46,26 @@ apikey = os.environ.get("ANGELONE_API_KEY", "").strip()
 mpin = (os.environ.get("ANGELONE_MPIN") or os.environ.get("ANGELONE_PASSWORD") or "").strip()
 token = os.environ.get("ANGELONE_TOTP_SECRET", "").strip()
 
-# ============================ INSTRUMENT ============================
-NAME = "GOLDM"                        # Gold Mini options on the GOLDM future
+# ============================ INSTRUMENTS ============================
 EXCH = "MCX"
-MULT = 10                             # Rs per 1-point move per lot (100 g, quoted per 10 g)
+# One evening straddle per instrument, same rules. Each has its own option chain, legs, journal strategy name.
+#   GOLDM    (M14 A)            Apr 2022 - Nov 2026, 1 lot: +Rs5.37L, t 5.5, worst day -Rs31.6k; 1% slippage +Rs2.55L (t 2.6)
+#   CRUDEOIL (M17, added 28 Dec) Jan 2021 - Nov 2026, 1 lot: +Rs12.07L, t 9.0, every year positive, worst day -Rs23.2k,
+#                               max DD -Rs36.2k; 1% slippage +Rs5.52L (t 4.1); last 2 years thinner (+Rs3.42L, 1%: +Rs0.80L)
+# Turn crude off with MCX_STRADDLE_CRUDE_ENABLED=false in trading/.env (gold carries on unchanged).
+CRUDE_ENABLED = _env_flag("MCX_STRADDLE_CRUDE_ENABLED", default="true")
+INSTRUMENTS = [
+    dict(key="gold", name="GOLDM", strategy="gold_straddle", mult=10, lots=1, step=100, half_width=1500),
+]
+if CRUDE_ENABLED:
+    # Crude Oil options, 100 bbl: Rs 100 per 1-point move per lot; strikes every 50
+    INSTRUMENTS.append(dict(key="crude", name="CRUDEOIL", strategy="crude_straddle", mult=100, lots=1, step=50, half_width=500))
+STRATEGY = "gold_straddle"            # gold's journal name (kept for older code paths)
+NAME = "GOLDM"
+MULT = 10
 LOTS = 1
 STRIKE_STEP = 100
-STRIKE_HALF_WIDTH = 1500              # look for the ATM pair within future +/- this
+STRIKE_HALF_WIDTH = 1500
 
 # ============================ STRATEGY (M14 A) ============================
 ENTRY_AT = (17, 31, 0)                # act at 17:31:00 = on the 17:30 candle's close (backtest: 17:30 one-minute close)
@@ -75,4 +89,4 @@ QUOTE_BATCH = 50                      # tokens per getMarketData call (Angel lim
 monitoring_enabled = True
 objconn = None                        # SmartConnect session, set by main.py
 kill_switch = False
-TOTAL_LOTS = 2 * LOTS
+TOTAL_LOTS = sum(2 * i["lots"] for i in INSTRUMENTS)

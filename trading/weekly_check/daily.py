@@ -30,11 +30,13 @@ def open_legs(algos_dir: Path, algo: str) -> list[str]:
     except Exception:
         return []
     out = []
-    book = st.get("book")
-    if isinstance(book, dict):                                  # MCX_Gold_Straddle: {"day", "book": {"legs": [...]}}
-        for g in book.get("legs") or []:
-            if isinstance(g, dict) and g.get("open"):
-                out.append(f"{SHORT[algo]} gold_straddle: SELL {g.get('symbol', '')} x{g.get('qty', '')} @ {g.get('entry', '')} SL {g.get('sl', '')}")
+    books = st.get("books") if isinstance(st.get("books"), dict) else ({"gold": st["book"]} if isinstance(st.get("book"), dict) else None)
+    if books is not None:                                       # MCX_Gold_Straddle: {"day", "books": {gold|crude: {"legs": [...]}}}
+        for key, book in books.items():
+            for g in (book or {}).get("legs") or []:
+                if isinstance(g, dict) and g.get("open"):
+                    strat = g.get("strategy") or ("gold_straddle" if key == "gold" else f"{key}_straddle")
+                    out.append(f"{SHORT[algo]} {strat}: SELL {g.get('symbol', '')} x{g.get('qty', '')} @ {g.get('entry', '')} SL {g.get('sl', '')}")
         return out
     legs = st.get("legs") or []
     if isinstance(legs, dict):                                  # MCX: one entry per instrument

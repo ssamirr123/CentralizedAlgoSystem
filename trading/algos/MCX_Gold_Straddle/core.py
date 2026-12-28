@@ -46,8 +46,8 @@ def pick_atm(chain: dict, quotes: dict, now: datetime, liquidity_min: int):
 class Book:
     """Today's legs. Each leg: opt, strike, symbol, token, qty, entry (+bid/ask/ts), sl, open, exit (+bid/ask/ts), why."""
 
-    def __init__(self, sl_mult: float, mult: float, lots: int):
-        self.sl_mult, self.mult, self.lots = sl_mult, mult, lots
+    def __init__(self, sl_mult: float, mult: float, lots: int, strategy: str = "gold_straddle"):
+        self.sl_mult, self.mult, self.lots, self.strategy = sl_mult, mult, lots, strategy
         self.legs: list[dict] = []
         self.entered = False
         self.skip_reason = None
@@ -59,7 +59,7 @@ class Book:
         """SELL each option at its last traded price; stop = sl_mult x entry."""
         for row in rows:
             q = quotes[row["token"]]
-            self.legs.append(dict(opt=row["opt"], strike=row["strike"], symbol=row["symbol"], token=row["token"],
+            self.legs.append(dict(strategy=self.strategy, mult=self.mult, lots=self.lots, opt=row["opt"], strike=row["strike"], symbol=row["symbol"], token=row["token"],
                                   qty=self.mult * self.lots, entry=q["ltp"], entry_bid=q.get("bid"), entry_ask=q.get("ask"),
                                   entry_ts=ts.isoformat(timespec="seconds"), sl=round(q["ltp"] * self.sl_mult, 2), open=True,
                                   exit=None, exit_bid=None, exit_ask=None, exit_ts=None, why=None))

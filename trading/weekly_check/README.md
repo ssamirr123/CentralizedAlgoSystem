@@ -55,7 +55,7 @@ Two bots (@samir_weekly_algo_reports_bot, @samir_Daily_algo_reports_bot): set th
 
 ## Google Sheet — daily P&L per strategy (Dec 2026)
 `daily.py --send` (the 15:40 and 23:40 cron runs) also writes one row per day to the "Daily PnL" tab of a Google
-Sheet: `Date | Total | NEP st10 | SEP btst150 | GOLD silver_trend | GSTR gold_straddle | …` (net after charges, from each algo's
+Sheet: `Date | Total | NEP st10 | SEP btst150 | GOLD silver_trend | GSTR gold_straddle | GSTR crude_straddle | …` (net after charges, from each algo's
 journal). The 23:40 run overwrites the same day's row with MCX added; new strategies get a new column by themselves.
 - Sheet side: `gsheet_apps_script.js` (formats the tab: green profit, red loss, blank = no trade, dd/mm/yyyy) pasted into
   the sheet (Extensions → Apps Script), deployed as a Web app with

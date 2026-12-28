@@ -42,6 +42,10 @@ SHORT = {"NiftyEdgePortfolio": "NEP", "SensexEdgePortfolio": "SEP", "MCX_Gold_Tr
          "MCX_Gold_Straddle": "GSTR"}
 SINGLE = {"MCX_Gold_Trend": "gold_trend", "NiftyPositionTrade": "npt_condor", "MCX_Gold_Straddle": "gold_straddle"}
 MCX_MULT = ("MCX_Gold_Trend", "MCX_Gold_Straddle")    # journal qty = lots x MULT (Rs per point), not lots x LOT_SIZE
+# Second instruments inside an MCX algo trade a different contract size than the algo's MULT (journal qty = lots x their mult).
+STRAT_UNITS = {"MCX_Gold_Trend/silver_trend": 5.0, "MCX_Gold_Straddle/crude_straddle": 100.0}
+# Strategies that get a sheet/report column from day one when their name appears in the algo's config.py
+DAY_ONE = {"MCX_Gold_Trend": ("silver_trend",), "MCX_Gold_Straddle": ("crude_straddle",)}
 HEALTH = {
     "starts": r"\[STARTUP\].*DRY_RUN=",          # the one start banner (not the 15:31 stop/shutdown lines)
     "entry_failed": r"ENTRY FAILED",
@@ -93,8 +97,10 @@ def sleeves(algos_dir: Path = ALGOS_DIR) -> dict[str, int]:
             continue
         if algo in SINGLE:
             out[f"{algo}/{SINGLE[algo]}"] = int(_literal(cfg, "LOTS") or 1)
-            if algo == "MCX_Gold_Trend" and '"silver_trend"' in cfg.read_text(errors="ignore"):
-                out[f"{algo}/silver_trend"] = 1                     # column from day one, not only after its first trade
+            txt = cfg.read_text(errors="ignore")
+            for extra in DAY_ONE.get(algo, ()):
+                if f'"{extra}"' in txt:
+                    out[f"{algo}/{extra}"] = 1                      # column from day one, not only after its first trade
             for r in journal(algos_dir, algo):                      # e.g. MCX_Gold_Trend's silver_trend leg (Dec 2026)
                 s = r.get("strategy") or ""
                 if s and f"{algo}/{s}" not in out:
@@ -228,10 +234,11 @@ def run(week_end: date, algos_dir: Path = ALGOS_DIR, baseline_path: Path = BASEL
         wk = [r for r in rows if frm <= str(r.get("exit_dt", ""))[:10] <= to]
         net = sum(_f(r.get("net_rs")) for r in wk)
         b = base.get(key)
-        traded = max((row_lots(r, units.get(algo), lots) for r in wk), default=lots)
+        unit = STRAT_UNITS.get(key, units.get(algo))
+        traded = max((row_lots(r, unit, lots) for r in wk), default=lots)
         lots_eff = max(1, round(traded))                  # judge the week at the size it was traded (lot changes)
         if has_journal[algo]:
-            status, note = judge(net, len(wk), lots_eff, b, max_drawdown(rows, units.get(algo), lots), frac)
+            status, note = judge(net, len(wk), lots_eff, b, max_drawdown(rows, unit, lots), frac)
             if lots_eff != lots:
                 note = "; ".join(x for x in (f"traded at {lots_eff} lots, now {lots}", note) if x)
         else:
