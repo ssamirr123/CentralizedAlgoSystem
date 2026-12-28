@@ -130,3 +130,29 @@ def test_silver_column_from_day_one_and_no_portfolio_columns(tmp_path):
     p = gsheet.payload(res)
     assert "GOLD silver_trend" in p["values"] and not any("momentum" in k for k in p["values"])
     assert p["total"] == res["total_today"]
+
+
+def test_gold_straddle_in_daily_report_sheet_weekly_and_open_legs(tmp_path):
+    """MCX_Gold_Straddle (Dec 2026): own journal (2 legs per evening, qty = lots x MULT), sheet column 'GSTR gold_straddle',
+    open legs from its {"book": {"legs": [...]}} state, weekly check judged against the M14 A baseline."""
+    from trading.weekly_check import gsheet
+    algos, _ = _setup(tmp_path)
+    gs = algos / "MCX_Gold_Straddle"; (gs / "runtime").mkdir(parents=True)
+    (gs / "config.py").write_text("MULT = 10\nLOTS = 1\n")
+    assert check.sleeves(algos)["MCX_Gold_Straddle/gold_straddle"] == 1                  # column from day one
+    assert check.lot_units(algos)["MCX_Gold_Straddle"] == 10.0
+    (gs / "runtime" / "journal.csv").write_text(
+        "strategy,symbol,opt,strike,qty,entry_dt,entry,entry_bid,entry_ask,exit_dt,exit,exit_bid,exit_ask,why,gross_rs,charges_rs,net_rs,"
+        "gross_quotes_rs,net_quotes_rs,spread_cost_rs\n"
+        "gold_straddle,GOLDM29DEC26132000CE,CE,132000,10,2026-12-17T17:31:00,1400,1397,1403,2026-12-17T19:05:02,2420,2417,2423,SL,-10200,60,-10260,-10260,-10320,60\n"
+        "gold_straddle,GOLDM29DEC26132000PE,PE,132000,10,2026-12-17T17:31:00,1380,1377,1383,2026-12-17T23:29:30,300,298,302,TIME_2329,10800,56,10744,10750,10694,50\n")
+    _, res = daily.report(date(2026, 12, 17), algos)
+    assert res["sleeves"]["MCX_Gold_Straddle/gold_straddle"] == {"legs": 2, "today": 484.0, "week": 484.0}
+    assert gsheet.payload(res)["values"]["GSTR gold_straddle"] == 484.0
+    (gs / "runtime" / "state.json").write_text(json.dumps({"day": "2026-12-18", "book": {"entered": True, "skip_reason": None, "legs": [
+        {"opt": "CE", "symbol": "GOLDM29DEC26132100CE", "qty": 10, "entry": 1390.0, "sl": 2397.75, "open": True},
+        {"opt": "PE", "symbol": "GOLDM29DEC26132100PE", "qty": 10, "entry": 1385.0, "sl": 2389.13, "open": False}]}}))
+    assert daily.open_legs(algos, "MCX_Gold_Straddle") == ["GSTR gold_straddle: SELL GOLDM29DEC26132100CE x10 @ 1390.0 SL 2397.75"]
+    assert check.SHORT["MCX_Gold_Straddle"] == "GSTR" and len(set(check.SHORT.values())) == len(check.SHORT)
+    base = json.load(open(check.BASELINE))["sleeves"]["MCX_Gold_Straddle/gold_straddle"]
+    assert base["trades_p90"] == 10.0 and base["mdd"] < 0

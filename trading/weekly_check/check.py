@@ -37,9 +37,11 @@ TRADING = HERE.parent
 ALGOS_DIR = TRADING / "algos"
 OUT_DIR = TRADING / "data" / "weekly_check"
 BASELINE = HERE / "baseline.json"
-ALGOS = ("NiftyEdgePortfolio", "SensexEdgePortfolio", "MCX_Gold_Trend", "NiftyPositionTrade")
-SHORT = {"NiftyEdgePortfolio": "NEP", "SensexEdgePortfolio": "SEP", "MCX_Gold_Trend": "GOLD", "NiftyPositionTrade": "NPT"}
-SINGLE = {"MCX_Gold_Trend": "gold_trend", "NiftyPositionTrade": "npt_condor"}
+ALGOS = ("NiftyEdgePortfolio", "SensexEdgePortfolio", "MCX_Gold_Trend", "NiftyPositionTrade", "MCX_Gold_Straddle")
+SHORT = {"NiftyEdgePortfolio": "NEP", "SensexEdgePortfolio": "SEP", "MCX_Gold_Trend": "GOLD", "NiftyPositionTrade": "NPT",
+         "MCX_Gold_Straddle": "GSTR"}
+SINGLE = {"MCX_Gold_Trend": "gold_trend", "NiftyPositionTrade": "npt_condor", "MCX_Gold_Straddle": "gold_straddle"}
+MCX_MULT = ("MCX_Gold_Trend", "MCX_Gold_Straddle")    # journal qty = lots x MULT (Rs per point), not lots x LOT_SIZE
 HEALTH = {
     "starts": r"\[STARTUP\].*DRY_RUN=",          # the one start banner (not the 15:31 stop/shutdown lines)
     "entry_failed": r"ENTRY FAILED",
@@ -65,12 +67,12 @@ def _literal(path: Path, name: str):
 
 
 def lot_units(algos_dir: Path = ALGOS_DIR) -> dict[str, float]:
-    """Journal qty per lot: LOT_SIZE (NEP/SEP/NPT option legs) or MULT (Gold futures journal qty = lots x MULT)."""
+    """Journal qty per lot: LOT_SIZE (NEP/SEP/NPT option legs) or MULT (MCX Gold futures / GOLDM option legs: qty = lots x MULT)."""
     out = {}
     for algo in ALGOS:
         cfg = algos_dir / algo / "config.py"
         if cfg.exists():
-            v = _literal(cfg, "MULT" if algo == "MCX_Gold_Trend" else "LOT_SIZE")
+            v = _literal(cfg, "MULT" if algo in MCX_MULT else "LOT_SIZE")
             if v:
                 out[algo] = float(v)
     return out

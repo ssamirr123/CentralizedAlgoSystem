@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Daily Telegram summary for NEP, SEP, MCX_Gold_Trend and NiftyPositionTrade (files only, no broker login).
+"""Daily Telegram summary for NEP, SEP, MCX_Gold_Trend, NiftyPositionTrade and MCX_Gold_Straddle (files only, no broker login).
 
   python3 -m trading.weekly_check.daily                 today
   python3 -m trading.weekly_check.daily --day 2026-12-18 --send
@@ -30,6 +30,12 @@ def open_legs(algos_dir: Path, algo: str) -> list[str]:
     except Exception:
         return []
     out = []
+    book = st.get("book")
+    if isinstance(book, dict):                                  # MCX_Gold_Straddle: {"day", "book": {"legs": [...]}}
+        for g in book.get("legs") or []:
+            if isinstance(g, dict) and g.get("open"):
+                out.append(f"{SHORT[algo]} gold_straddle: SELL {g.get('symbol', '')} x{g.get('qty', '')} @ {g.get('entry', '')} SL {g.get('sl', '')}")
+        return out
     legs = st.get("legs") or []
     if isinstance(legs, dict):                                  # MCX: one entry per instrument
         items = list(legs.items())
