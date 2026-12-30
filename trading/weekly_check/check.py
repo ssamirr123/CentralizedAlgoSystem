@@ -55,6 +55,8 @@ HEALTH = {
     "ws_drops": r"\[WS\] disconnected|Connection closed",
     "feed_gaps": r"\[WS\] feed gap",
     "errors": r"\[ERROR\]",
+    "recovery": r"\[CRITICAL\] \[RECOVERY\]",
+    "position_mismatch": r"\[POSITION CHECK\].*(MISMATCH|unavailable)",
 }
 
 

@@ -28,6 +28,51 @@ def _exit_side(leg) -> str:
     return "SELL" if leg.side == "BUY" else "BUY"
 
 
+def _order_time(o) -> float | None:
+    for k in ("updatetime", "exchtime", "exchorderupdatetime"):
+        v = str(o.get(k) or "").strip()
+        for fmt in ("%d-%b-%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%d-%m-%Y %H:%M:%S"):
+            try:
+                return datetime.strptime(v, fmt).timestamp()
+            except ValueError:
+                pass
+    return None
+
+
+def _match_fills(book, intent) -> tuple[int, float | None, bool]:
+    """(filled qty, avg price, still_working) of today's broker orders for this intent (same token/side/tag,
+    placed no earlier than 30 s before the intent was written)."""
+    q_tot, val, working = 0, 0.0, False
+    for o in book or []:
+        if str(o.get("symboltoken")) != str(intent["token"]) or str(o.get("transactiontype", "")).upper() != intent["side"]:
+            continue
+        if intent["tag"] and str(o.get("ordertag") or "")[:20] != intent["tag"]:
+            continue
+        if str(o.get("variety", "")).upper() == "STOPLOSS":
+            continue
+        t = _order_time(o)
+        if t is not None and t < intent["ts"] - 30:
+            continue
+        st = str(o.get("status", "")).lower()
+        try:
+            q = int(float(o.get("filledshares") or 0)); avg = float(o.get("averageprice") or 0)
+        except Exception:
+            q, avg = 0, 0.0
+        if st in ("open", "pending", "trigger pending", "modified", "open pending", "validation pending", "put order req received"):
+            working = True
+        if q > 0 and avg > 0:
+            q_tot += q; val += q * avg
+    return q_tot, (val / q_tot if q_tot else None), working
+
+
+def _alert_once_ctx(ctx, key, msg):
+    seen = ctx.__dict__.setdefault("_alerted", set())
+    if key in seen:
+        return
+    seen.add(key)
+    print(msg)
+
+
 def _market_open_now() -> bool:
     now = datetime.now()
     return (9, 15) <= (now.hour, now.minute) and (now.hour, now.minute, now.second) <= (15, 29, 50)
@@ -428,8 +473,11 @@ class LiveContext(Context):
             return None
         leg.symbol, leg.token = r
         feed.subscribe([leg.token])
+        self._intent_start(leg, "ENTRY", leg.side, reason)
         q, avg = orders.execute(leg.symbol, leg.token, leg.qty, leg.side, leg.tag)
+        self._intent_end(leg.id, "ENTRY")
         if not q or avg is None:
+            store.save(self.st)
             print(f"[ERROR] [{leg.strategy}] ENTRY FAILED {leg.symbol} ({reason})")
             return None
         leg.qty = int(q)
@@ -448,6 +496,11 @@ class LiveContext(Context):
     def close_leg(self, leg: Leg, reason: str) -> bool:
         if leg.status != "OPEN" or leg.id in self._deferred_ids():
             return False
+        if self._has_intent(leg.id, "EXIT"):
+            _alert_once_ctx(self, f"exit-pending-{leg.id}",
+                            f"[CRITICAL] [RECOVERY] {leg.strategy} {leg.symbol}: an exit order from before a restart is unresolved - "
+                            f"NOT sending another ({reason}). Check the broker order book.")
+            return False
         if not _market_open_now():
             self.st["deferred_exits"].append({"id": leg.id, "reason": reason})
             store.save(self.st)
@@ -460,13 +513,89 @@ class LiveContext(Context):
                 self.record_broker_sl_fill(leg, avg)
                 return True
             orders.cancel(leg.broker_sl_oid, "STOPLOSS")
+        self._intent_start(leg, "EXIT", _exit_side(leg), reason)
         q, avg = orders.execute(leg.symbol, leg.token, leg.qty, _exit_side(leg), leg.tag, emergency=reason.startswith("EMERGENCY"))
+        self._intent_end(leg.id, "EXIT")
         if not q:
+            store.save(self.st)
             print(f"[ERROR] [{leg.strategy}] EXIT FAILED {leg.symbol} ({reason}) - STILL OPEN, CHECK THE BROKER")
             return False
         _log_fill(leg, "EXIT", reason, _exit_side(leg), avg, leg.meta.get("exit_ref_price"))
         self._finish(leg, avg, reason)
         return True
+
+    # ---- restart safety: write-ahead order intents ------------------------
+    # An intent is saved to state.json BEFORE an entry/exit order is sent and removed (in the same save as the
+    # leg update) after it returns. If the process dies in between, the next start finds the intent and checks
+    # the broker order book instead of sending the order again (resolve_pending_orders).
+    def _intent_start(self, leg: Leg, action: str, side: str, reason: str):
+        self.st.setdefault("pending_orders", []).append({
+            "leg_id": leg.id, "action": action, "side": side, "symbol": leg.symbol, "token": leg.token,
+            "qty": int(leg.qty), "tag": (leg.tag or "")[:20], "reason": reason, "ts": time.time(), "leg": leg.to_dict()})
+        store.save(self.st)
+
+    def _intent_end(self, leg_id: str, action: str):
+        self.st["pending_orders"] = [i for i in self.st.get("pending_orders", []) if not (i["leg_id"] == leg_id and i["action"] == action)]
+
+    def _has_intent(self, leg_id: str, action: str) -> bool:
+        return any(i["leg_id"] == leg_id and i["action"] == action for i in self.st.get("pending_orders", []))
+
+    def resolve_pending_orders(self, min_age: float = 0.0) -> bool:
+        """Called at start-up (and by the reconcile loop while unresolved). Returns True when nothing is pending.
+        LIVE: match each intent to today's broker orders (same token, side, ordertag, placed after the intent) and
+        apply the fill (entry -> leg opened, exit -> leg closed) instead of re-sending. No matching order -> it was
+        never sent -> dropped. Broker unreachable / order still working / partial fill -> kept, new entries blocked.
+        DRY_RUN: paper orders never reach a broker -> the intent is dropped (the leg stays as last saved)."""
+        now = time.time()
+        pend = [i for i in self.st.get("pending_orders", []) if now - i.get("ts", 0) >= min_age]
+        if not pend:
+            return not self.st.get("pending_orders")
+        young = [i for i in self.st.get("pending_orders", []) if i not in pend]
+        if config.DRY_RUN:
+            for i in pend:
+                print(f"[RECOVERY] (paper) dropped unfinished {i['action']} {i['side']} {i['symbol']} from before the restart - leg kept as last saved")
+            self.st["pending_orders"] = young
+            store.save(self.st)
+            return True
+        book = orders.orderbook_or_none()
+        if book is None:
+            self.block_new = True
+            _alert_once_ctx(self, "recovery-nobook", f"[CRITICAL] [RECOVERY] {len(pend)} order(s) from before the restart unresolved and the "
+                                                     f"order book is unavailable - new entries blocked, those legs will not be re-sent")
+            return False
+        left = []
+        for i in pend:
+            q, avg, working = _match_fills(book, i)
+            if working:
+                left.append(i)
+                print(f"[CRITICAL] [RECOVERY] {i['action']} {i['side']} {i['symbol']} from before the restart is still working at the broker - not re-sent")
+                continue
+            if q == 0:
+                print(f"[RECOVERY] {i['action']} {i['side']} {i['symbol']} was never sent (no broker order) - dropped")
+                continue
+            if q < int(i["qty"]):
+                left.append(i)
+                print(f"[CRITICAL] [RECOVERY] {i['action']} {i['symbol']} PARTIAL fill {q}/{i['qty']} before the restart - "
+                      f"new entries blocked, fix it at the broker")
+                continue
+            if i["action"] == "ENTRY":
+                leg = Leg.from_dict(i["leg"])
+                leg.qty, leg.entry_price = int(q), float(avg)
+                leg.entry_dt = f"{datetime.now():%Y-%m-%d %H:%M:%S}"
+                Strategy.set_stops(leg)
+                store.put_leg(self.st, leg)
+                print(f"[RECOVERY] entry {leg.side} {leg.symbol} qty={q} @ {avg} found at the broker - leg restored (not re-sent)")
+            else:
+                leg = next((l for l in store.legs(self.st) if l.id == i["leg_id"]), None)
+                if leg is not None:
+                    self._finish(leg, avg, f"{i['reason']}_RECOVERED")
+                print(f"[RECOVERY] exit {i['side']} {i['symbol']} qty={q} @ {avg} found at the broker - leg closed (not re-sent)")
+        self.st["pending_orders"] = young + left
+        store.save(self.st)
+        if left:
+            self.block_new = True
+            _alert_once_ctx(self, "recovery-left", f"[CRITICAL] [RECOVERY] {len(left)} order(s) from before the restart need a manual check - new entries blocked")
+        return not left
 
     def record_broker_sl_fill(self, leg: Leg, avg):
         _log_fill(leg, "EXIT", "BROKER_SL", _exit_side(leg), avg, leg.disaster_sl, signal=leg.disaster_sl, latency=None)

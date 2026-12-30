@@ -87,9 +87,12 @@ def report(day: date, algos_dir: Path = ALGOS_DIR) -> tuple[str, dict]:
         h = health(algos_dir, algo, [d]).get(d)
         if h is None:
             continue
-        flag = "!" if (h["entry_failed"] or h["exit_failed"] or h["starts"] > 1 or h["api_failed"]) else " "
+        flag = "!" if (h["entry_failed"] or h["exit_failed"] or h["starts"] > 1 or h["api_failed"]
+                       or h.get("recovery") or h.get("position_mismatch")) else " "
         L.append(f" {flag} {SHORT[algo]:<5} starts {h['starts']} | entry/exit failed {h['entry_failed']}/{h['exit_failed']} | "
-                 f"API failed {h['api_failed']} | WS drops {h['ws_drops']} | feed gaps {h['feed_gaps']} | errors {h['errors']}")
+                 f"API failed {h['api_failed']} | WS drops {h['ws_drops']} | feed gaps {h['feed_gaps']} | errors {h['errors']}"
+                 + (f" | RESTART ORDERS {h['recovery']}" if h.get("recovery") else "")
+                 + (f" | POSITION MISMATCH {h['position_mismatch']}" if h.get("position_mismatch") else ""))
         res.setdefault("health", {})[algo] = h
     fl = [(a, fills(algos_dir, a, d, d)) for a in ALGOS]
     if any(r for _, r in fl):

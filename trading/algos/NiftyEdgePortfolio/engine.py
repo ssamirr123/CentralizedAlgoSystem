@@ -74,6 +74,15 @@ def run():
     monitor.attach(ctx)
     strategies = build_strategies()
     _expire_stale_legs(ctx)
+    try:
+        ctx.resolve_pending_orders()               # orders sent just before a crash/restart: look them up, never re-send
+    except Exception as e:
+        ctx.block_new = True
+        print(f"[ERROR] [RECOVERY] could not resolve orders from before the restart ({e}) - new entries blocked")
+    try:
+        guard.position_check(ctx, "start-up")
+    except Exception as e:
+        print(f"[ERROR] [POSITION CHECK] start-up check failed: {e}")
     import feed
     feed.subscribe([l.token for l in store.legs(st) if l.token])
     try:
@@ -111,6 +120,10 @@ def run():
             warmers = []
         if (now.hour, now.minute) >= config.SHUTDOWN_AFTER:
             print("[STARTUP] STRATEGY STOPPED - after close, state saved, stopping for the day")
+            try:
+                guard.position_check(ctx, "end of day")
+            except Exception as e:
+                print(f"[ERROR] [POSITION CHECK] end-of-day check failed: {e}")
             _print_pnl_report(ctx)
             if day_started:                            # a trading day: save any missing history for tomorrow's warm-up
                 try:
@@ -173,6 +186,11 @@ def run():
                 print(f"[ERROR] [ENGINE] intrabar check error: {e}")
         if 0 <= mi <= config.LAST_MINUTE and day_started and time.monotonic() - last_reconcile >= config.RECONCILE_INTERVAL:
             last_reconcile = time.monotonic()
+            if ctx.st.get("pending_orders"):
+                try:
+                    ctx.resolve_pending_orders(min_age=120)    # an order still working at the restart: check again
+                except Exception as e:
+                    print(f"[ERROR] [RECOVERY] retry failed: {e}")
             try:
                 guard.reconcile(ctx)
             except Exception as e:
