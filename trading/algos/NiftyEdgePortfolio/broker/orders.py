@@ -125,6 +125,30 @@ def refresh_orderbook(force=False):
         return config.orderbook
 
 
+def orderbook_or_none():
+    """Today's order book, or None when it could not be fetched (an empty list means: no orders today)."""
+    if config.DRY_RUN:
+        return config.orderbook or []
+    if config.objconn is None:
+        return None
+    r = _retry(lambda _: (config.objconn.orderBook() or {}).get("data") or [], "orderBook", retries=3)
+    if r is None:
+        return None
+    config.orderbook = r
+    return r
+
+
+def positions_or_none():
+    """Broker net positions, or None when they could not be fetched."""
+    if config.DRY_RUN or config.objconn is None:
+        return None
+    r = _retry(lambda _: (config.objconn.position() or {}).get("data") or [], "position", retries=3)
+    if r is None:
+        return None
+    config.positions = r
+    return r
+
+
 def refresh_positions(force=False):
     global _pos_ts
     if config.DRY_RUN:

@@ -144,6 +144,49 @@ def intrabar(ctx):
                 ctx.close_leg(leg, "DISASTER_SL")
 
 
+def position_check(ctx, when: str) -> list[str]:
+    """One-shot broker-vs-algo position check (start-up and end of day). Returns the mismatch lines.
+    LIVE: broker net qty per option token vs this algo's open legs. Positions opened by another algo on the same
+    account (e.g. NPT) also show up here as a difference - that is expected, read the symbol before acting.
+    PAPER: nothing is at the broker - only lists what the algo holds."""
+    held = store.legs(ctx.st)
+    pend = ctx.st.get("pending_orders") or []
+    summary = ", ".join(f"{l.strategy} {l.side} {l.symbol} x{l.qty}" for l in held) or "none"
+    if config.DRY_RUN:
+        print(f"[POSITION CHECK] {when}: paper - broker not checked; algo holds {len(held)} leg(s): {summary}"
+              + (f"; {len(pend)} unresolved order(s)" if pend else ""))
+        return []
+    positions = orders.positions_or_none()
+    if positions is None:
+        print(f"[ERROR] [POSITION CHECK] {when}: broker positions unavailable - could not verify {len(held)} leg(s): {summary}")
+        return ["unavailable"]
+    expected, names = {}, {}
+    for leg in held:
+        expected[str(leg.token)] = expected.get(str(leg.token), 0) + (-leg.qty if leg.side == "SELL" else leg.qty)
+        names[str(leg.token)] = leg.symbol
+    actual = {}
+    for p in positions:
+        tok = str(p.get("symboltoken"))
+        if instruments.by_token(tok) is None and tok not in expected:
+            continue
+        try:
+            actual[tok] = actual.get(tok, 0) + int(float(p.get("netqty") or 0))
+        except Exception:
+            pass
+        names.setdefault(tok, p.get("tradingsymbol") or tok)
+    bad = []
+    for tok in sorted(set(expected) | set(actual)):
+        a, e = actual.get(tok, 0), expected.get(tok, 0)
+        if a != e:
+            bad.append(f"{names.get(tok, tok)}: broker {a:+d} vs algo {e:+d}")
+    if bad:
+        print(f"[ERROR] [POSITION CHECK] {when}: MISMATCH ({len(bad)}) - " + "; ".join(bad)
+              + " - check the broker before the next session")
+    else:
+        print(f"[POSITION CHECK] {when}: OK - broker matches the algo ({len(held)} leg(s): {summary})")
+    return bad
+
+
 def reconcile(ctx):
     """Manual-trade guard. Any NIFTY option quantity at the broker that this algo
     did not open is a manual (or foreign) trade."""
