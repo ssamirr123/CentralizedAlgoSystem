@@ -8,6 +8,7 @@ from strategies.stbt import Stbt
 from strategies.upsurge import UpsurgeCE, UpsurgePE
 from strategies.btst_option_buy import NiftyBtstOptionBuy
 from strategies.delta12_dte2 import Delta12Dte2
+from strategies.ema_rocket import EmaRocket
 
 REGISTRY = {
     "strangle60": Strangle60,
@@ -20,4 +21,5 @@ REGISTRY = {
     "upsurge_pe": UpsurgePE,
     "nifty_btst_option_buy": NiftyBtstOptionBuy,
     "delta12_dte2": Delta12Dte2,
+    "ema_rocket": EmaRocket,
 }

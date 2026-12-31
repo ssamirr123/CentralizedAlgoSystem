@@ -131,3 +131,21 @@ Tuesday-expiry era (Sep 2025 →) is weaker (+₹27.5k on 67 expiries, t 1.34): 
 Replay check (`python -m replay.replay --strategies delta12_dte2`, by year): same strike and entry on 99.5% of legs,
 same stop decisions on 99.7%; gross ₹1.84L vs ₹2.12L because the replay fills stops one candle later.
 Holds Friday → Monday → Tuesday, so it adds to Tuesday margin — keep an eye on the ~₹15L cap.
+
+## ema_rocket — P118 + P122 "EMA Rocket" (added 31 Dec 2026, paper)
+NIFTY spot 15-min bars from 09:15, EMA10 and EMA25 of bar closes (continuous across days, warmed from the previous
+20 sessions). EMA10 closes above EMA25 (flat) → BUY the monthly CE whose price is nearest ₹100 at once; EMA10 closes
+below EMA25 → SELL. A cross on the 15:15-15:29 bar is acted on at the next session's first candle. No stop-loss, no
+target (a long option can lose only its premium). Roll: at the session's first candle with ≤ 10 calendar days to the
+held expiry, buy the next monthly's ~₹100 CE and sell the held one — the replacement is priced first; if none is
+priced the call is kept and the roll retried every 15 min (closed at 15:15 on its expiry day if still unrolled).
+Calls only. A fresh start waits for the next bullish cross. Tag `NEP_EMAR`, "margin" = premium (~₹6.5k); keep
+~₹1.2L of capital per lot for its drawdowns.
+Research (NIFTY_DTE_EDGE_RESEARCH P118/P122/P123; source: Vaibhav, Sahi "Inside the Trade"): Feb 2019 – Nov 2026,
+1 lot, after ₹20 + charges + 0.5% slippage: +₹4.41L on 781 trades, t 2.56, every year positive, 27% winners,
+MDD −₹69.7k (364-day flat spell in the as-taught version), longest losing streak 22. Lumpy: the best 10 trades are
+most of the profit. Puts (P120) and 30/45/60-min candles (P123) are worse; roll at 5 days (video) ₹3.88L.
+NEP + this: +₹4.4L, worst fall −₹1.185L → −₹1.193L; weekly corr with NEP 0.14 (0.19 nifty_btst_option_buy, 0.01 upsurge_ce).
+Replay check (`replay.replay --strategies ema_rocket`, ICICI spot, 2019-02 → 2026-11): ₹4.31L vs research ₹4.41L,
+93% of entries within 2 min of the research entry, 90% of those on the same strike.
+Judge the paper run on mechanics (signals, rolls, fills vs the replay of the same days), not on 3 months of P&L.

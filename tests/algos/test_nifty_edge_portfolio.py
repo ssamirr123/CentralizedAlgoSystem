@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import importlib
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -1024,3 +1024,136 @@ def test_delta12_dte2_no_entry_on_other_days(nep):
         for m in range(0, 10):
             ctx.minute = m; s.on_minute(ctx)
         assert ctx.opened == []
+
+
+# ---- P118/P122 ema_rocket: 15-min EMA10/25 cross -> ~Rs100 monthly CE, exit on cross-under, roll at 10 days ----
+class RocketCtx(FakeCtx):
+    """Expiry-aware chain + scripted 15-min spot bars for today and history."""
+
+    def __init__(self, today, expiries, spot, chains, today_closes, hist_closes):
+        super().__init__(today, expiries, spot, {})
+        self.chains, self.today_closes, self.hist_closes = chains, today_closes, hist_closes
+        self.opened_at = []
+
+    def option(self, e, k, opt): return self.chains.get(e, {}).get((k, opt))
+    def chain(self, e, opt, strikes): return {k: v for (k, o), v in self.chains.get(e, {}).items() if o == opt and k in strikes}
+    def previous_session(self): return self.today - timedelta(days=1)
+
+    def spot_bars(self, n):
+        return [(j, c, c, c, c) for j, c in enumerate(self.today_closes) if min(j * n + n - 1, 374) <= self.minute]
+
+    def spot_history_bars(self, n, days):
+        return [("2026-01-01", j, c, c, c, c) for j, c in enumerate(self.hist_closes)]
+
+    def open_leg(self, leg, reason):
+        leg.entry_price = self.option(date.fromisoformat(leg.expiry), leg.strike, leg.opt)
+        if leg.entry_price is None:
+            return None
+        from strategies.base import Strategy
+        Strategy.set_stops(leg)
+        self.opened.append(leg)
+        self.opened_at.append((reason, self.minute))
+        return leg
+
+
+def _rocket_chain(spot, base=100.0):
+    # CE premium falls 10 per 50 points OTM: the Rs100 strike sits 300 above the 25,000 spot
+    return {(k, "CE"): round(max(1.0, base + (spot + 300 - k) / 5), 2) for k in range(int(spot) - 500, int(spot) + 2050, 50)}
+
+
+def test_ema_rocket_helpers(nep):
+    import pandas as pd
+    mod = importlib.import_module("strategies.ema_rocket")
+    ex = [date(2027, 1, 6), date(2027, 1, 20), date(2027, 1, 27), date(2027, 2, 3), date(2027, 2, 24)]
+    assert mod.monthly_expiries(ex) == [date(2027, 1, 27), date(2027, 2, 24)]
+    closes = [100, 102, 101, 105, 110, 108]
+    e = None
+    for c in closes:
+        e = mod.ema_step(e, c, 10)
+    want = pd.Series(closes).ewm(span=10, adjust=False).mean().iloc[-1]
+    assert e == pytest.approx(want)
+
+
+def test_ema_rocket_buys_monthly_100_call_on_cross_up_and_sells_on_cross_down(nep):
+    config = importlib.import_module("config")
+    mod = importlib.import_module("strategies.ema_rocket")
+    S = importlib.import_module("strategies").REGISTRY["ema_rocket"]
+    assert config.STRATEGIES["ema_rocket"]["enabled"] is True and config.DRY_RUN is True
+    today = date(2027, 1, 4)
+    weekly, monthly, nxt = date(2027, 1, 6), date(2027, 1, 27), date(2027, 2, 24)
+    hist = [25500 - 10 * i for i in range(60)]                     # falling: EMA10 below EMA25
+    closes = [24900 + 40 * j for j in range(25)]                   # rally today: crosses up
+    ctx = RocketCtx(today, [weekly, monthly, nxt], 25000.0,
+                    {weekly: _rocket_chain(25000, 60), monthly: _rocket_chain(25000), nxt: _rocket_chain(25000, 160)}, closes, hist)
+    s = S(config.EMA_ROCKET, lots=1, tag="T", lot_size=65)
+    ef = es = None
+    for c in hist:
+        ef, es = mod.ema_step(ef, c, 10), mod.ema_step(es, c, 25)
+    cross = None
+    for j, c in enumerate(closes):
+        pf = ef - es
+        ef, es = mod.ema_step(ef, c, 10), mod.ema_step(es, c, 25)
+        if cross is None and ef - es > 0 >= pf:
+            cross = j
+    assert cross is not None and cross < 24
+    for m in range(0, 375):                                       # the whole session (an unfinished day re-warms)
+        ctx.minute = m
+        s.on_minute(ctx)
+    assert len(ctx.opened) == 1 and ctx.closed == []
+    leg = ctx.opened[0]
+    assert ctx.opened_at[0] == ("ENTRY_CROSS", cross * 15 + 14)     # acted on the cross bar's close
+    assert leg.expiry == monthly.isoformat() and leg.strike == 25300 and leg.entry_price == 100.0
+    assert leg.side == "BUY" and leg.sl is None and leg.disaster_sl is None and leg.qty == 65
+    # next day: falling bars -> cross down -> sold at that bar's close
+    ctx.today = date(2027, 1, 5)
+    ctx.today_closes = [25800 - 60 * j for j in range(25)]
+    for m in range(0, 375):
+        ctx.minute = m
+        s.on_minute(ctx)
+        if ctx.closed:
+            break
+    assert ctx.closed[0][1] == "CROSS_DOWN" and len(ctx.opened) == 1
+
+
+def test_ema_rocket_rolls_at_10_days_only_when_a_replacement_is_priced(nep):
+    config = importlib.import_module("config")
+    S = importlib.import_module("strategies").REGISTRY["ema_rocket"]
+    held_exp, nxt = date(2027, 1, 27), date(2027, 2, 24)
+    flat = [25000.0] * 25
+    s = S(config.EMA_ROCKET, lots=1, tag="T", lot_size=65)
+    ctx = RocketCtx(date(2027, 1, 18), [held_exp, nxt], 25000.0, {held_exp: _rocket_chain(25000)}, flat, flat * 3)  # 9 days left
+    leg = s.new_leg(held_exp, 25300, "CE", None, None)
+    leg.side = "BUY"
+    ctx.open_leg(leg, "ENTRY_CROSS")
+    ctx.opened_at.clear()
+    ctx.minute = 0; s.on_minute(ctx)
+    assert ctx.closed == []                                         # no Feb prices yet: keep holding
+    ctx.chains[nxt] = _rocket_chain(25000)
+    ctx.minute = 10; s.on_minute(ctx)
+    assert ctx.closed == []                                         # retries only every 15 minutes
+    ctx.minute = 15; s.on_minute(ctx)
+    assert ctx.closed == [("CE", "ROLL_DTE10", 15)]
+    assert ctx.opened[-1].expiry == nxt.isoformat() and ctx.opened_at[-1] == ("ROLL", 15)
+    ctx.minute = 45; s.on_minute(ctx)
+    assert len(ctx.closed) == 1                                     # once per day
+
+
+def test_ema_rocket_cross_on_last_bar_is_acted_on_next_session(nep):
+    config = importlib.import_module("config")
+    mod = importlib.import_module("strategies.ema_rocket")
+    S = importlib.import_module("strategies").REGISTRY["ema_rocket"]
+    monthly = date(2027, 1, 27)
+    hist = [25500 - 10 * i for i in range(60)]
+    ef = es = None
+    for c in hist:
+        ef, es = mod.ema_step(ef, c, 10), mod.ema_step(es, c, 25)
+    closes = [hist[-1]] * 24 + [hist[-1] + 2000]                  # only the 15:15 bar jumps
+    ctx = RocketCtx(date(2027, 1, 4), [monthly], 25000.0, {monthly: _rocket_chain(25000)}, closes, hist)
+    s = S(config.EMA_ROCKET, lots=1, tag="T", lot_size=65)
+    for m in range(0, 375):
+        ctx.minute = m; s.on_minute(ctx)
+    assert ctx.opened == [] and ctx.st["ema_rocket"]["pending"]["act"] == "BUY"
+    ctx.today = date(2027, 1, 5)
+    ctx.today_closes = [hist[-1] + 2000] * 25
+    ctx.minute = 0; s.on_minute(ctx)
+    assert ctx.opened_at == [("ENTRY_NEXT_OPEN", 0)] and ctx.opened[0].expiry == monthly.isoformat()
