@@ -212,6 +212,8 @@ def main():
         s = journal.summary(date.today().isoformat(), date.today().isoformat())
         monitor.realised, monitor.trades = s["net"], s["trades"]
         monitor.day_pnl = sum(it.book.mtm() for it in insts)
+        monitor.set_strategies(s.get("by", {}), {it.strategy: it.book.mtm() for it in insts},
+                               {it.strategy: len(it.book.open_legs()) for it in insts})
         if (now.hour, now.minute) >= config.SESSION_END:
             print("[STARTUP] STRATEGY STOPPED - after the MCX close, stopping for the day"); report(); break
         if is_stop_requested(config.ALGO_NAME):

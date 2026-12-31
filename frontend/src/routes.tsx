@@ -1,6 +1,7 @@
 import type { ComponentType } from "react";
 import type { Permission } from "@/lib/config";
 import { DashboardPage } from "@/pages/DashboardPage";
+import { OverviewPage } from "@/pages/OverviewPage";
 import { ServersPage } from "@/pages/ServersPage";
 import { AlgorithmsPage } from "@/pages/AlgorithmsPage";
 import { MarketPage } from "@/pages/MarketPage";
@@ -39,7 +40,7 @@ export interface NavRoute {
 }
 
 export const NAV_ROUTES: NavRoute[] = [
-  { path: "/", label: "Dashboard", element: DashboardPage, permission: "VIEW" },
+  { path: "/", label: "Overview", element: OverviewPage, permission: "VIEW" },
   {
     path: "/servers",
     label: "Servers",
@@ -53,6 +54,7 @@ export const NAV_ROUTES: NavRoute[] = [
     element: AlgorithmsPage,
     permission: "VIEW",
     children: [
+      { path: "/fleet", label: "Fleet", element: DashboardPage },
       { path: "/strategies", label: "Strategies", element: StrategiesPage },
       { path: "/algo-status", label: "Algo Status", element: AlgoStatusPage },
       { path: "/heartbeats", label: "Heartbeats", element: HeartbeatsPage },

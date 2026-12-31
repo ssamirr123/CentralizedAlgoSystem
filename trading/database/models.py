@@ -180,6 +180,47 @@ class DailyPnl(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
 
 
+class StrategyDailyPnl(Base):
+    """Per-strategy P&L for one algo on one day (the TCC Overview page). Upserted by the algo's monitor
+    every minute (realised after charges, open MTM, open legs) and by the daily report job at 15:40 / 23:40
+    (realised only, same figures as Telegram and the Google Sheet)."""
+
+    __tablename__ = "strategy_daily_pnl"
+    __table_args__ = (
+        UniqueConstraint("algo_id", "server_id", "strategy", "date", name="uq_strategy_daily_pnl"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    algo_id: Mapped[int] = mapped_column(ForeignKey("algos.id"), nullable=False, index=True)
+    server_id: Mapped[int] = mapped_column(ForeignKey("servers.id"), nullable=False, index=True)
+    strategy: Mapped[str] = mapped_column(String(60), nullable=False)
+    date: Mapped[datetime] = mapped_column(Date, nullable=False, index=True)
+    realised: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    open_mtm: Mapped[float | None] = mapped_column(Float, nullable=True)
+    open_legs: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    trades: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_entry: Mapped[str | None] = mapped_column(String(19), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+
+class AlgoPnlSnapshot(Base):
+    """One algo's realised + open P&L at a moment (~1 per minute while it runs): the Overview's
+    intraday chart and its latest risk / health figures (extra JSON). Kept 10 days."""
+
+    __tablename__ = "algo_pnl_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    algo_id: Mapped[int] = mapped_column(ForeignKey("algos.id"), nullable=False, index=True)
+    server_id: Mapped[int] = mapped_column(ForeignKey("servers.id"), nullable=False, index=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    date: Mapped[datetime] = mapped_column(Date, nullable=False, index=True)
+    realised: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    open_mtm: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    extra: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
 class Command(Base):
     """Audit log for every control action, per the project's own security
     requirement that every START/STOP/UPDATE command be auditable.

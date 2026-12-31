@@ -223,3 +223,29 @@ def test_daily_health_counts_restart_and_mismatch_lines(tmp_path):
                                "[POSITION CHECK] start-up: OK - broker matches the algo (0 leg(s): none)\n")
     h = health(tmp_path, "NiftyEdgePortfolio", ["2026-12-30"])["2026-12-30"]
     assert h["recovery"] == 1 and h["position_mismatch"] == 1
+
+
+def test_overview_strategy_snapshot_and_risk_health(nep, monkeypatch):
+    """monitor.strategy_snapshot: realised today from the journal, open MTM / legs from state x LTP,
+    every enabled strategy listed; risk_health: loss-limit / drawdown use + position-check status."""
+    config, lc = nep
+    store = importlib.import_module("state.store")
+    guard = importlib.import_module("risk.guard")
+    monitor = importlib.import_module("monitor")
+    config.ltp["T25000CE"] = 100.0
+    ctx = lc.LiveContext(store.load())
+    leg = ctx.open_leg(_leg(lc), "TEST")                       # st10 SELL 65 @ 99.5 (paper)
+    closed = ctx.open_leg(_leg(lc), "TEST2")
+    config.ltp["T25000CE"] = 90.0
+    ctx.close_leg(closed, "SL")                                 # closed today -> journal
+    rows = {r["name"]: r for r in monitor.strategy_snapshot(ctx, today=ctx.today)}
+    assert set(n for n, c in config.STRATEGIES.items() if c.get("enabled")) <= set(rows)
+    st10 = rows["st10"]
+    assert st10["open_legs"] == 1 and st10["trades"] == 1 and st10["realised"] > 0
+    assert st10["open_mtm"] == round((leg.entry_price - 90.0) * 65, 2) and st10["last_entry"]
+    assert rows["strangle60"] == {"name": "strangle60", "realised": 0.0, "open_mtm": 0.0, "open_legs": 0,
+                                  "trades": 0, "last_entry": None}
+    guard.position_check(ctx, "start-up")
+    risk, health = monitor.risk_health(ctx)
+    assert risk["daily_loss_limit"] == config.DAILY_LOSS_LIMIT and risk["dd_stop"] == config.PORTFOLIO_DD_STOP
+    assert health == {"position_check": "PAPER", "position_check_when": "start-up", "pending_orders": 0, "blocked": False}

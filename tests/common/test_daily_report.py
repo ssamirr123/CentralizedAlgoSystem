@@ -156,3 +156,24 @@ def test_gold_straddle_in_daily_report_sheet_weekly_and_open_legs(tmp_path):
     assert check.SHORT["MCX_Gold_Straddle"] == "GSTR" and len(set(check.SHORT.values())) == len(check.SHORT)
     base = json.load(open(check.BASELINE))["sleeves"]["MCX_Gold_Straddle/gold_straddle"]
     assert base["trades_p90"] == 10.0 and base["mdd"] < 0
+
+
+def test_tcc_rows_match_the_daily_report_and_push_sends_history_rows(tmp_path, monkeypatch):
+    algos, _ = _setup(tmp_path)
+    day = date(2026, 12, 17)
+    _, r = daily.report(day, algos)
+    rows = daily.tcc_rows(day, algos)
+    nep = {x["name"]: x for x in rows["NiftyEdgePortfolio"]}
+    for key, sl in r["sleeves"].items():                     # same numbers as Telegram / the Sheet
+        algo, strat = key.split("/")
+        got = {x["name"]: x for x in rows.get(algo, [])}[strat]
+        assert got["realised"] == sl["today"] and got["trades"] == sl["legs"]
+    assert nep["upsurge_pe"]["realised"] == -10451
+    sent = []
+    import trading.common.reporting as rep
+    monkeypatch.setattr(rep, "report_strategy_pnl", lambda *a, **k: sent.append((a[2], k["history"], k["for_date"])) or True)
+    monkeypatch.setattr(daily, "_env", lambda n: {"API_BASE_URL": "http://x", "CONTROL_API_KEY": "k", "SERVER_NAME": "s"}.get(n, ""))
+    assert daily.push_tcc(day, algos) == len(rows)
+    assert ("NiftyEdgePortfolio", True, day) in sent
+    monkeypatch.setattr(daily, "_env", lambda n: "")
+    assert daily.push_tcc(day, algos) == 0                   # no API settings: nothing sent, no crash

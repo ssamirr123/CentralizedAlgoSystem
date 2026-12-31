@@ -98,3 +98,28 @@ def report_daily_pnl(
     if for_date is not None:
         payload["pnl_date"] = for_date.isoformat()
     return _post(api_base_url, api_key, "/api/pnl", payload)
+
+
+def report_strategy_pnl(
+    api_base_url: str,
+    api_key: str,
+    algo_name: str,
+    server_name: str,
+    strategies: list[dict[str, Any]],
+    realised: float | None = None,
+    open_mtm: float | None = None,
+    risk: dict[str, Any] | None = None,
+    health: dict[str, Any] | None = None,
+    for_date: date_type | None = None,
+    history: bool = False,
+) -> bool:
+    """Per-strategy P&L for the TCC Overview page (POST /api/strategy-pnl).
+    strategies: [{"name", "realised", "open_mtm", "open_legs", "trades", "last_entry"}].
+    history=True: realised / trades only (daily report job, backfill) - no intraday point."""
+    payload: dict[str, Any] = {
+        "algo_id": algo_name, "server_id": server_name, "strategies": strategies,
+        "realised": realised, "open_mtm": open_mtm, "risk": risk, "health": health, "history": history,
+    }
+    if for_date is not None:
+        payload["pnl_date"] = for_date.isoformat()
+    return _post(api_base_url, api_key, "/api/strategy-pnl", payload)

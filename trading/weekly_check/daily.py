@@ -16,8 +16,8 @@ import json
 from datetime import date, timedelta
 from pathlib import Path
 
-from trading.weekly_check.check import (ALGOS, ALGOS_DIR, HEALTH, SHORT, TRADING, _f, fills, health, journal,
-                                        send_telegram, sleeves)
+from trading.weekly_check.check import (ALGOS, ALGOS_DIR, HEALTH, SHORT, SINGLE, TRADING, _env, _f, fills, health,
+                                        journal, send_telegram, sleeves)
 
 OUT_DIR = TRADING / "data" / "daily_report"
 
@@ -105,6 +105,44 @@ def report(day: date, algos_dir: Path = ALGOS_DIR) -> tuple[str, dict]:
     return "\n".join(L), res
 
 
+def tcc_rows(day: date, algos_dir: Path = ALGOS_DIR) -> dict[str, list[dict]]:
+    """Algo -> per-strategy realised P&L (after charges) and closed legs for the day, from the journals:
+    the same figures as the Telegram summary and the Google Sheet. Enabled sleeves with no trade appear as 0."""
+    d = day.isoformat()
+    out: dict[str, dict[str, dict]] = {}
+    for key in sleeves(algos_dir):
+        algo, strat = key.split("/")
+        out.setdefault(algo, {})[strat] = {"name": strat, "realised": 0.0, "trades": 0}
+    for algo in ALGOS:
+        for r in journal(algos_dir, algo):
+            if str(r.get("exit_dt", ""))[:10] != d:
+                continue
+            strat = r.get("strategy") or SINGLE.get(algo, "")
+            row = out.setdefault(algo, {}).setdefault(strat, {"name": strat, "realised": 0.0, "trades": 0})
+            row["realised"] = round(row["realised"] + _f(r.get("net_rs")), 2)
+            row["trades"] += 1
+    return {a: list(v.values()) for a, v in out.items() if v}
+
+
+def push_tcc(day: date, algos_dir: Path = ALGOS_DIR, only_traded: bool = False) -> int:
+    """POST the day's per-strategy rows to the control centre (history mode: no intraday point, keeps the
+    algo's own open figures). Algo names = folder names unless TCC_NAME_<FOLDER> is set. Returns algos sent."""
+    from trading.common.reporting import report_strategy_pnl
+    url, key, server = _env("API_BASE_URL"), _env("CONTROL_API_KEY"), _env("SERVER_NAME")
+    if not (url and key and server):
+        print("[TCC] API_BASE_URL / CONTROL_API_KEY / SERVER_NAME not set - strategy P&L not sent")
+        return 0
+    sent = 0
+    for algo, rows in tcc_rows(day, algos_dir).items():
+        if only_traded and not any(r["trades"] for r in rows):
+            continue
+        name = _env(f"TCC_NAME_{algo}") or algo
+        if report_strategy_pnl(url, key, name, server, rows, realised=round(sum(r["realised"] for r in rows), 2),
+                               for_date=day, history=True):
+            sent += 1
+    return sent
+
+
 def main():
     ap = argparse.ArgumentParser(description="Daily Telegram summary")
     ap.add_argument("--day", help="YYYY-MM-DD (default today)")
@@ -113,7 +151,16 @@ def main():
     ap.add_argument("--no-sheet", action="store_true", help="with --send: Telegram only")
     ap.add_argument("--algos-dir", default=str(ALGOS_DIR))
     ap.add_argument("--out", default=str(OUT_DIR))
+    ap.add_argument("--no-tcc", action="store_true", help="with --send: do not post per-strategy P&L to the control centre")
+    ap.add_argument("--tcc-backfill", type=int, metavar="DAYS",
+                    help="post per-strategy P&L of the last DAYS days to the control centre (one-off history load) and exit")
     a = ap.parse_args()
+    if a.tcc_backfill:
+        n = 0
+        for i in range(a.tcc_backfill, -1, -1):
+            n += push_tcc(date.today() - timedelta(days=i), Path(a.algos_dir), only_traded=True)
+        print(f"[TCC] backfill: {n} algo-day(s) sent")
+        return
     day = date.fromisoformat(a.day) if a.day else date.today()
     text, res = report(day, Path(a.algos_dir))
     print(text)
@@ -127,6 +174,8 @@ def main():
             gsheet.push(res)
         else:
             print("[GSHEET] no algo ran on this day - nothing written")
+    if a.send and not a.no_tcc and res.get("health"):
+        print(f"[TCC] per-strategy P&L sent for {push_tcc(day, Path(a.algos_dir))} algo(s)")
 
 
 if __name__ == "__main__":

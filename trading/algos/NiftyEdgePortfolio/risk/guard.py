@@ -155,10 +155,12 @@ def position_check(ctx, when: str) -> list[str]:
     if config.DRY_RUN:
         print(f"[POSITION CHECK] {when}: paper - broker not checked; algo holds {len(held)} leg(s): {summary}"
               + (f"; {len(pend)} unresolved order(s)" if pend else ""))
+        ctx.position_check = {"when": when, "status": "PAPER"}
         return []
     positions = orders.positions_or_none()
     if positions is None:
         print(f"[ERROR] [POSITION CHECK] {when}: broker positions unavailable - could not verify {len(held)} leg(s): {summary}")
+        ctx.position_check = {"when": when, "status": "UNAVAILABLE"}
         return ["unavailable"]
     expected, names = {}, {}
     for leg in held:
@@ -179,6 +181,7 @@ def position_check(ctx, when: str) -> list[str]:
         a, e = actual.get(tok, 0), expected.get(tok, 0)
         if a != e:
             bad.append(f"{names.get(tok, tok)}: broker {a:+d} vs algo {e:+d}")
+    ctx.position_check = {"when": when, "status": "MISMATCH" if bad else "OK", "detail": bad}
     if bad:
         print(f"[ERROR] [POSITION CHECK] {when}: MISMATCH ({len(bad)}) - " + "; ".join(bad)
               + " - check the broker before the next session")
