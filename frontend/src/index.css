@@ -478,3 +478,6 @@ table.scorecard td:nth-child(2) { white-space: normal; min-width: 150px; max-wid
 .ov-exp-track { position: relative; flex: 1; height: 6px; background: var(--border); border-radius: 3px; }
 .ov-exp-track > div { height: 6px; border-radius: 3px; }
 .ov-exp-mark { position: absolute; left: 66.7%; top: -3px; width: 1px; height: 12px; background: var(--text-dim); }
+.ov-link { color: inherit; text-decoration: none; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.ov-link:hover, .ov-link:focus-visible { border-color: var(--accent); background: var(--bg-elev-2); outline: none; }
+.ov-link .ov-go { color: var(--accent); }
