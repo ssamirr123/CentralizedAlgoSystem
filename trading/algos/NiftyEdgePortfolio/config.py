@@ -91,6 +91,9 @@ STRATEGIES = {
     # P111-B (added 23 Dec 2026, paper first): DTE2 12-delta strangle held to expiry, 25-delta stop. Judge on the
     # Tuesday-expiry era (backtest t 1.34 there) over 3-6 months before NEP_LIVE. Holds Fri/Mon/Tue - watch Tuesday margin.
     "delta12_dte2": {"enabled": True, "lots": 1, "tag": "NEP_D12", "margin_per_lot": 165000},   # 2 short OTM legs
+    # P118 + P122 EMA Rocket (added 31 Dec 2026, paper first): 15-min EMA10/25 cross -> ~Rs100 monthly CE, roll at 10 days.
+    # Long option: "margin" = premium (~Rs100 x 65). Keep ~Rs1.2L of capital per lot for its drawdowns (backtest worst -70k).
+    "ema_rocket": {"enabled": True, "lots": 1, "tag": "NEP_EMAR", "margin_per_lot": 10000},
 }
 
 # Minute index m: 0 = 09:15 candle ... 374 = 15:29 candle.
@@ -156,6 +159,21 @@ DELTA12_DTE2 = {
     "min_premium": 0.5,
     "strike_width": 2000,     # search ATM .. ATM +/- 2000 (= CHAIN_HALF_WIDTH)
     "disaster_mult": 6.0,     # intrabar safety stop (live only) + resting broker SL; the delta stop normally fires at ~2.5-3x
+}
+
+# EMA Rocket (P118 rules, P122 roll): 15-min EMA10/25 on NIFTY spot, calls only, no stop, no target
+EMA_ROCKET = {
+    "bar_minutes": 15,
+    "fast": 10,
+    "slow": 25,
+    "history_days": 20,       # live warm-up: 20 sessions x 25 bars (EMA25 fully converged)
+    "target_premium": 100.0,  # monthly CE nearest Rs100
+    "strike_range": 2000,     # search ATM-500 .. ATM+2000
+    "roll_days": 10,          # roll when <= 10 calendar days are left (P122; video: 5)
+    "roll_minute": 0,         # first candle of the session
+    "roll_retry_minutes": 15, # no replacement priced yet: keep holding, try again every 15 min
+    "expiry_exit_minute": 360,  # held contract's expiry day, still unrolled: close at the 15:15 close
+    "disaster_mult": None,    # tested without a stop; a long option can lose only its premium
 }
 
 # BTST 9 (backtest P12/P14 BTST9)
