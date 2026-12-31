@@ -66,4 +66,13 @@ describe("OverviewPage", () => {
     expect(screen.getByRole("img", { name: /NEP drawdown stop: 13%/ })).toBeTruthy();
     expect(screen.getByRole("img", { name: /Share of this month's profit: NEP 95%, ETF Momentum 5%/ })).toBeTruthy();
   });
+
+  it("links the three day cards to the Fleet board", async () => {
+    renderWithProviders(<OverviewPage />);
+    await screen.findByText("Portfolio Overview");
+    const links = screen.getAllByRole("link", { name: /Day P&L \(booked\)|Live P&L \(open\)|Day total/ });
+    expect(links).toHaveLength(3);
+    links.forEach((l) => expect(l.getAttribute("href")).toBe("/fleet"));
+    expect(screen.queryByRole("link", { name: /Month to date/ })).toBeNull();
+  });
 });

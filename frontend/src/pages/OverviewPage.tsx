@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useOverview } from "@/api/hooks";
 import type { OverviewAlgo, OverviewStrategy } from "@/api/overviewTypes";
 import { PageHeader } from "@/components/PageHeader";
@@ -8,13 +9,18 @@ import {
   Donut, EquityChart, Gauge, IntradayChart, MonthHeatmap, Sparkline, StrategyBars, compactINR,
 } from "@/components/overview/OverviewCharts";
 
-function Card({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: string }) {
-  return (
-    <div className="card stat">
-      <span className="label">{label}</span>
+function Card({ label, value, sub, tone, to }: { label: string; value: string; sub?: string; tone?: string; to?: string }) {
+  const body = (
+    <>
+      <span className="label">{label}{to && <span className="ov-go" aria-hidden="true"> ›</span>}</span>
       <span className={`value ${tone ?? ""}`}>{value}</span>
       {sub && <span className="sub">{sub}</span>}
-    </div>
+    </>
+  );
+  return to ? (
+    <Link to={to} className="card stat ov-link" title="Open the Fleet board: today's P&L for every algo">{body}</Link>
+  ) : (
+    <div className="card stat">{body}</div>
   );
 }
 
@@ -105,9 +111,9 @@ export function OverviewPage() {
       </div>
 
       <div className="grid ov-cards">
-        <Card label="Day P&L (booked)" value={compactINR(t.day_realised)} tone={pnlSign(t.day_realised)} sub="closed trades, after charges" />
-        <Card label="Live P&L (open)" value={compactINR(t.live_open)} tone={pnlSign(t.live_open)} sub="open positions right now" />
-        <Card label="Day total" value={compactINR(t.day_total)} tone={pnlSign(t.day_total)} sub="booked + open" />
+        <Card label="Day P&L (booked)" value={compactINR(t.day_realised)} tone={pnlSign(t.day_realised)} sub="closed trades, after charges" to="/fleet" />
+        <Card label="Live P&L (open)" value={compactINR(t.live_open)} tone={pnlSign(t.live_open)} sub="open positions right now" to="/fleet" />
+        <Card label="Day total" value={compactINR(t.day_total)} tone={pnlSign(t.day_total)} sub="booked + open" to="/fleet" />
         <Card label="Month to date" value={compactINR(t.mtd)} tone={pnlSign(t.mtd)} sub={`${t.win_days_mtd} of ${t.days_mtd} days positive`} />
         <Card label="From peak" value={compactINR(t.from_peak)} tone={t.from_peak < 0 ? "neg" : undefined} sub={`worst fall ${compactINR(t.worst_fall)} · YTD ${compactINR(t.ytd)}`} />
       </div>
