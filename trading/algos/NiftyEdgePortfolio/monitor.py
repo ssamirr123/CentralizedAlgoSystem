@@ -12,10 +12,11 @@ import config
 
 try:
     from trading.common.heartbeat import ControlCenterHeartbeatAgent
-    from trading.common.reporting import report_daily_pnl
+    from trading.common.reporting import report_daily_pnl, report_strategy_pnl
 except ImportError:
     ControlCenterHeartbeatAgent = None
     report_daily_pnl = None
+    report_strategy_pnl = None
 
 _NAME = os.environ.get("STRATEGY_NAME")
 _SERVER = os.environ.get("SERVER_NAME")
@@ -87,6 +88,68 @@ def _report_day():
     pnl, n = _realised()
     if pnl is not None:
         report_daily_pnl(_URL, _KEY, _NAME, _SERVER, pnl=pnl, trade_count=n)
+    _report_strategies(pnl)
+
+
+def strategy_snapshot(ctx, today=None):
+    """Per-strategy rows for the TCC Overview: realised today (journal, after charges), open MTM and open
+    legs (state x live LTP), trades, last entry. Every enabled strategy appears, traded today or not."""
+    import csv
+    from state import store
+    today = (today or getattr(ctx, "today", None) or date.today()).isoformat()
+    rows = {n: {"name": n, "realised": 0.0, "open_mtm": 0.0, "open_legs": 0, "trades": 0, "last_entry": None}
+            for n, c in config.STRATEGIES.items() if c.get("enabled")}
+    if os.path.exists(config.JOURNAL_FILE):
+        with open(config.JOURNAL_FILE) as fh:
+            for r in csv.DictReader(fh):
+                row = rows.setdefault(r["strategy"], {"name": r["strategy"], "realised": 0.0, "open_mtm": 0.0,
+                                                     "open_legs": 0, "trades": 0, "last_entry": None})
+                if r["exit_dt"][:10] == today:
+                    row["realised"] += float(r["net_rs"] or 0)
+                    row["trades"] += 1
+                e = (r.get("entry_dt") or "")[:19]
+                if e and (row["last_entry"] is None or e > row["last_entry"]):
+                    row["last_entry"] = e
+    for leg in store.legs(ctx.st):
+        row = rows.setdefault(leg.strategy, {"name": leg.strategy, "realised": 0.0, "open_mtm": 0.0,
+                                             "open_legs": 0, "trades": 0, "last_entry": None})
+        row["open_legs"] += 1
+        ltp = config.ltp.get(leg.token)
+        if ltp is not None and leg.entry_price is not None:
+            row["open_mtm"] += leg.pnl_points(ltp) * leg.qty
+        e = (leg.entry_dt or "")[:19]
+        if e and (row["last_entry"] is None or e > row["last_entry"]):
+            row["last_entry"] = e
+    for row in rows.values():
+        row["realised"], row["open_mtm"] = round(row["realised"], 2), round(row["open_mtm"], 2)
+    return list(rows.values())
+
+
+def risk_health(ctx):
+    """Loss-limit / drawdown use and the restart + position-check status, for the Overview's risk panel."""
+    from risk import guard
+    own = float(getattr(ctx, "day_pnl", 0.0) or 0.0)
+    eq = ctx.st.get("equity", {})
+    open_mtm = float(getattr(ctx, "open_mtm", 0.0) or 0.0)
+    risk = {"daily_loss_limit": config.DAILY_LOSS_LIMIT, "day_pnl": round(own + guard.peer_day_pnl(ctx), 2),
+            "dd_stop": config.PORTFOLIO_DD_STOP,
+            "dd_now": round(float(eq.get("cum", 0.0)) + open_mtm - float(eq.get("peak", 0.0)), 2)}
+    pc = getattr(ctx, "position_check", None) or {}
+    health = {"position_check": pc.get("status"), "position_check_when": pc.get("when"),
+              "pending_orders": len(ctx.st.get("pending_orders") or []), "blocked": bool(getattr(ctx, "block_new", False))}
+    return risk, health
+
+
+def _report_strategies(realised):
+    if not report_strategy_pnl or _ctx is None:
+        return
+    try:
+        rows = strategy_snapshot(_ctx)
+        risk, health = risk_health(_ctx)
+        report_strategy_pnl(_URL, _KEY, _NAME, _SERVER, rows, realised=realised, open_mtm=_metrics(),
+                            risk=risk, health=health, for_date=getattr(_ctx, "today", None))
+    except Exception as e:
+        print(f"[MONITOR] strategy P&L report ignored error: {e}")
 
 
 def stop(status="STOPPED", ctx=None):

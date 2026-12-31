@@ -35,6 +35,7 @@ from trading.api.auth_routes import router as auth_router  # noqa: E402
 from trading.api.health import router as health_router  # noqa: E402
 from trading.api.market_routes import router as market_router  # noqa: E402
 from trading.api.options_routes import router as options_router  # noqa: E402
+from trading.api.overview_routes import router as overview_router  # noqa: E402
 from trading.api.realtime.ws import router as realtime_router  # noqa: E402
 from trading.api.routes import router as control_center_router  # noqa: E402
 from trading.api.straddle_pulse_routes import router as straddle_pulse_router  # noqa: E402
@@ -192,6 +193,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router, prefix="/api")  # /api/auth/*
     app.include_router(admin_router, prefix="/api")  # /api/admin/*
     app.include_router(control_center_router, prefix="/api")
+    app.include_router(overview_router, prefix="/api")  # /api/overview, /api/strategy-pnl (TCC Overview page)
     app.include_router(market_router, prefix="/api")  # /api/market/* (Stage 19 market data)
     app.include_router(options_router, prefix="/api")  # /api/options/* (Phase 9 options intelligence)
     app.include_router(straddle_pulse_router, prefix="/api")  # /api/market/straddle-pulse/*

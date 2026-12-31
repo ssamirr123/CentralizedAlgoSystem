@@ -87,6 +87,10 @@ export const runAlgoAction = (action: AlgoAction, algo_id: string, server_id: st
 export const getCommand = (command_id: number) =>
   apiRequest<CommandResponse>(`/api/command/${command_id}`);
 
+// --- overview (default page) -------------------------------------
+export const getOverview = (day?: string) =>
+  apiRequest<import("./overviewTypes").OverviewResponse>("/api/overview", { query: { day } });
+
 // --- pnl ----------------------------------------------------------
 export const getPnlToday = (pnl_date?: string) =>
   apiRequest<Record<string, number>>("/api/pnl/today", { query: { pnl_date } });

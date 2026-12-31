@@ -46,6 +46,15 @@ export const useAlgoStatus = (algoId: string | null, serverId: string | null) =>
     enabled: !!algoId && !!serverId,
   });
 
+/** TCC Overview: polled every 15 s (the realtime socket does not carry it). */
+export const useOverview = (day?: string) =>
+  useQuery({
+    queryKey: ["overview", day ?? "today"],
+    queryFn: () => api.getOverview(day),
+    refetchInterval: 15_000,
+    placeholderData: keepPreviousData,
+  });
+
 export const usePnlToday = (pnlDate?: string) => {
   const poll = usePollInterval(POLL_INTERVAL_MS);
   return useQuery({
