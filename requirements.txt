@@ -28,3 +28,4 @@ breeze-connect>=1.0.0
 # Stocks Research Engine (trading/stocks_research): prices + fundamentals.
 # Imported lazily inside fetchers.py, so tests never need it.
 yfinance>=0.2.50
+pyarrow>=14.0.0
